@@ -1,4 +1,4 @@
-    """Video input: uploaded/sample files, local webcams and RTSP/HTTP streams (OpenCV).
+"""Video input: uploaded/sample files, local webcams and RTSP/HTTP streams (OpenCV).
 
 Usage::
 
