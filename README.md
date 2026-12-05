@@ -7,8 +7,9 @@ B.E. Computer Engineering project · Academic Year 2026–2027 · Guide: Prof. S
 > **Prototype status.** The full software workflow — video input → detection → temporal
 > validation → risk scoring → incident storage → response recommendation → dashboard
 > alerts → audit log — is implemented. **No trained hazard model is included yet**, so out
-> of the box the system runs a clearly labelled *demo detector* (a colour heuristic for
-> fire-like regions). Response actions are **recommendations only**; nothing contacts an
+> of the box the system runs clearly labelled *demo detectors* (a colour heuristic for
+> fire-like regions and a motion heuristic for vehicle collisions). Response actions are
+> **recommendations only**; nothing contacts an
 > emergency service. See [Project status](#20-project-status).
 
 ---
@@ -46,7 +47,7 @@ provided it is honest about its accuracy and keeps a human operator in control.
 |---|---|---|
 | Fire | ✅ | **Demo heuristic only** (colour-based); trained model needed for real detection |
 | Smoke | ✅ | Requires trained model |
-| Road / vehicle accident | ✅ | Requires trained model |
+| Road / vehicle accident | ✅ | **Demo heuristic only** (motion-based); works on the synthetic junction clip, not reliable on real CCTV — trained model needed |
 | Electrical spark | ✅ | Requires trained model |
 | Person fall | ✅ | Requires trained model (pose-based approach recommended) |
 | Crowd panic | ❌ | Future extension |
@@ -119,7 +120,7 @@ sentinel-x-omega/
 ├── ml/                       # training/, evaluation/, models/ (weights, git-ignored)
 ├── data/                     # sample_videos/, test_data/, uploads/ (contents git-ignored)
 ├── docs/                     # architecture/, api/, database/, testing/
-├── scripts/                  # run_demo.py, setup/{init_db,create_admin,seed_demo,generate_sample_video}.py
+├── scripts/                  # run_demo.py, setup/{init_db,create_admin,seed_demo,generate_sample_video,generate_accident_video}.py
 └── tests/                    # unit/, integration/, system/
 ```
 
@@ -154,7 +155,7 @@ python -c "import secrets; print(secrets.token_urlsafe(48))"   # paste into JWT_
 ```bash
 python scripts/setup/init_db.py                                  # create tables
 python scripts/setup/create_admin.py --email admin@example.com --name "Admin"   # prompts for password
-python scripts/setup/seed_demo.py                                # demo locations + cameras + synthetic clip
+python scripts/setup/seed_demo.py                                # demo locations + cameras + synthetic fire & accident clips
 uvicorn backend.app.main:app --reload                            # http://localhost:8000
 ```
 
@@ -237,7 +238,24 @@ parameters, not validated predictions**. To train a real model see [ml/README.md
    **Alerts** use **Dismiss** with a reason — the incident becomes a false alarm and the alert
    desk counts *Dismissed*.
 8. Check **Overview**, **Analytics**, **Cameras** and **System Logs** — all update from the database.
-   Or upload any short clip under *Analyse a video file*.
+
+**Road-accident demo and incident map**
+
+1. **Live Monitoring** → **Start** on the **Highway Junction** camera (a synthetic junction clip,
+   labelled *Sample clip · synthetic*). Two cars brush past each other at ~1.2 s — a near miss that is
+   ignored — and a car hits another in the junction at 4 s; both stop. That becomes **one**
+   ROAD_ACCIDENT incident (tagged *Demo*) with Ambulance / EMS and Traffic Police recommendations.
+2. Use the **All hazards / Fire / Road accident** filter on the incident queue. The same choice
+   applies on **Alerts** and the **Incident Map** (it is remembered in the browser). Filtering only
+   changes what is shown.
+3. **Incident Map** (sidebar → System): a street map (OpenStreetMap; needs internet for the tiles)
+   with every location, its cameras, and each active incident at its camera's location — fire or
+   car icon, colour = severity. Click an incident marker to open it.
+4. **Analyse a video file**: pick *Detect: Road accident only* (or Fire, or all), optionally a
+   camera, or — with no camera — a **location**. The result panel shows the job's progress and only
+   the incidents the pipeline actually confirmed (or *No incident confirmed*). Incidents from a
+   camera-less upload are placed at the chosen location and marked **approximate**;
+   *show on map* jumps to them.
 
 **Command-line demo (no server)**
 
@@ -246,8 +264,10 @@ python scripts/run_demo.py --no-db          # synthetic clip, in-memory results
 python scripts/run_demo.py --video my.mp4   # your clip, stored in the database
 ```
 
-The synthetic clip is computer-generated (no real fire): a single-frame flash that must be
-ignored and a flickering orange blob that must become exactly one incident.
+The synthetic clips are computer-generated (no real fire or vehicles): the fire clip has a
+single-frame flash that must be ignored and a flickering orange blob that must become exactly one
+incident; the junction clip (`scripts/setup/generate_accident_video.py`) has a near miss that must
+be ignored and a collision that must become exactly one road-accident incident.
 
 ## 16. Testing instructions
 
@@ -264,8 +284,14 @@ Test plan, coverage of each requirement and the execution record:
 ## 17. Known limitations
 
 * No trained hazard model is included; accuracy figures do not exist yet.
-* The demo detector reacts to any bright orange/red region and detects nothing else.
+* The demo fire heuristic reacts to any bright orange/red region.
+* The demo collision heuristic only tracks moving blobs (it does not recognise vehicles). On 14 real
+  CCTV clips it flagged 9 of 12 accident clips — without verifying that it flagged the moment of the
+  crash — and **both no-accident clips** (false alarms from traffic, trees, shadows). It is a
+  pipeline demonstration, not an accident detector.
 * Bounding-box detection is a weak fit for accidents and falls.
+* The incident map needs internet for the street tiles (markers still work offline). Incidents from
+  camera-less uploads sit at the location the operator chose, which is not verified.
 * Simultaneous hazards of the same type in one view merge into one event.
 * Monitoring shows a periodically refreshed processed frame, not a live video stream.
 * Job state is in memory and is lost on restart (incidents persist).
@@ -301,7 +327,8 @@ Project guide: **Prof. Smita Chavan** · Department of Computer Engineering · 2
 |---|---|
 | Video input (file, webcam, RTSP), frame extraction, preprocessing | Implemented |
 | Detector interface, YOLO wrapper with class verification | Implemented — **no trained weights yet** |
-| Demo detector | Implemented — **demonstration only** |
+| Demo detectors (fire colour, collision motion) | Implemented — **demonstration only** |
+| Incident map (OpenStreetMap, incidents at camera locations), hazard filters | Implemented — browser end-to-end run recorded in docs/testing |
 | Confidence filter, temporal validation, duplicate prevention | Implemented, unit-tested |
 | Risk assessment, response recommendation | Implemented, unit-tested — **parameters not validated** |
 | Incident / alert / audit persistence, REST API, JWT auth, roles | Implemented — integration tests written; see execution record |

@@ -16,7 +16,7 @@ const ICON = {
   settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/>',
 };
 
-// Navigation order follows the design review (slide 15); Locations and Settings sit under "System".
+// Navigation order follows the design review (slide 15); the incident map and Settings sit under "System".
 const ROUTES = [
   { path: "overview", title: "Overview", module: "../pages/overview.js" },
   { path: "monitoring", title: "Live Monitoring", module: "../pages/monitoring.js" },
@@ -26,7 +26,7 @@ const ROUTES = [
   { path: "response", title: "Response", module: "../pages/response.js" },
   { path: "analytics", title: "Analytics", module: "../pages/analytics.js" },
   { path: "logs", title: "System Logs", module: "../pages/logs.js" },
-  { path: "map", title: "Locations", module: "../pages/map.js", group: "System" },
+  { path: "map", title: "Incident Map", module: "../pages/map.js", group: "System" },
   { path: "settings", title: "Settings", module: "../pages/settings.js" },
 ];
 const DETAIL_ROUTE = { path: "incident", title: "Incident detail", module: "../pages/incident-detail.js" };
@@ -139,7 +139,7 @@ function renderStatus(health, summary) {
   if (box && summary) {
     const st = summary.model.model_status;
     box.innerHTML = String(st === "DEMO_MODE"
-      ? html`<div class="mode-box"><b>Simulation mode</b>Demo detector (colour heuristic). No live emergency dispatch.</div>`
+      ? html`<div class="mode-box"><b>Simulation mode</b>Demo detectors (fire colour + collision motion heuristics). No live emergency dispatch.</div>`
       : st === "READY" ? html`<div class="mode-box ok"><b>Model ready</b>Trained model loaded. Recommendations only — no dispatch.</div>`
         : html`<div class="mode-box bad"><b>Detection off</b>No usable model is configured.</div>`);
   }

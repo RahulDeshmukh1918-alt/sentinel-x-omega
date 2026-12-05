@@ -72,6 +72,7 @@ class SourceContext:
     source_label: str
     job_id: str | None = None
     is_demo_detector: bool = False
+    location_id: int | None = None  # where to place incidents when there is no camera (uploads)
 
 
 @dataclass
@@ -167,7 +168,7 @@ def annotate_frame(frame: np.ndarray, detections: list[Detection], is_demo: bool
                     cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 80, 255), 1, cv2.LINE_AA)
     if is_demo:
         cv2.rectangle(out, (0, 0), (out.shape[1], 24), (20, 20, 20), -1)
-        cv2.putText(out, "DEMO MODE - colour heuristic, not a validated detector", (8, 17),
+        cv2.putText(out, "DEMO MODE - heuristic detectors, not validated", (8, 17),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 215, 255), 1, cv2.LINE_AA)
     return out
 
@@ -190,21 +191,24 @@ class HazardPipeline:
             stop_event: threading.Event | None = None,
             on_progress: ProgressCallback | None = None,
             on_snapshot: SnapshotCallback | None = None,
-            snapshot_every: int = 3) -> PipelineStats:
+            snapshot_every: int = 3,
+            hazards: set[HazardType] | None = None) -> PipelineStats:
+        """``hazards`` restricts which supported hazards are reported (None = all the detector supports)."""
         cfg = self.config
         validator = TemporalValidator(cfg.window_size, cfg.min_hits, cfg.end_after_missed, cfg.max_samples)
         stats = PipelineStats()
         track_incident: dict[int, int] = {}
         track_last_hits: dict[int, int] = {}
-        supported = self.detector.supported_hazards
-        ctx.is_demo_detector = self.detector.is_demo
+        detector = self.detector.for_stream()  # per-stream state (motion history) never leaks between jobs
+        supported = detector.supported_hazards if hazards is None else detector.supported_hazards & set(hazards)
+        ctx.is_demo_detector = detector.is_demo
 
         for frame_index, time_s, frame in source.frames(cfg.frame_stride, cfg.max_frames):
             if stop_event is not None and stop_event.is_set():
                 stats.stopped_early = True
                 break
             pre = preprocess(frame, cfg.max_frame_width)
-            raw = scale_detections(self.detector.detect(pre.image), pre.scale)
+            raw = scale_detections(detector.detect(pre.image), pre.scale)
             kept = filter_detections(raw, cfg.thresholds, cfg.default_threshold, supported)
             stats.frames_read = frame_index + 1
             stats.frames_processed += 1
@@ -218,7 +222,7 @@ class HazardPipeline:
             if on_progress is not None:
                 on_progress(stats, kept, frame_index, time_s)
             if on_snapshot is not None and (stats.frames_processed % snapshot_every == 0 or kept):
-                on_snapshot(annotate_frame(frame, kept, self.detector.is_demo))
+                on_snapshot(annotate_frame(frame, kept, detector.is_demo))
 
         for event in validator.flush():
             self._handle(event, sink, ctx, stats, track_incident, track_last_hits)

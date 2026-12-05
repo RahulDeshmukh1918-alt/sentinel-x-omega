@@ -129,9 +129,22 @@ class IncidentOut(BaseModel):
     created_at: UTCDateTime
     updated_at: UTCDateTime
 
+    @staticmethod
+    def suggested_action(actions):
+        """Most urgent of the newest recommendation per department (escalations add newer ones), matching
+        how the dashboard groups recommendations. Equal priority goes to the department the playbook lists
+        first, which is the one stored first."""
+        newest = {}
+        for a in actions:  # ordered oldest -> newest
+            newest[a.recommended_department] = a
+        if not newest:
+            return None
+        order = list(actions)
+        return min(newest.values(), key=lambda a: (a.priority.value, order.index(a)))
+
     @classmethod
     def from_incident(cls, inc) -> "IncidentOut":
-        latest = inc.response_actions[-1] if inc.response_actions else None
+        latest = cls.suggested_action(inc.response_actions)
         return cls(
             id=inc.id, incident_type=inc.incident_type, severity=inc.severity, risk_score=inc.risk_score,
             status=inc.status, source=inc.source, is_demo=inc.source == IncidentSource.DEMO_HEURISTIC,

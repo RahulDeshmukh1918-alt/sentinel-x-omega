@@ -20,7 +20,7 @@ import cv2
 from backend.app.ai.detector import BaseDetector, DetectorInfo, build_detector
 from backend.app.ai.video_source import VideoSource, VideoSourceError
 from backend.app.core.config import Settings
-from backend.app.core.enums import CameraStatus, JobStatus, LogStatus, ModelStatus, SourceType
+from backend.app.core.enums import CameraStatus, HazardType, JobStatus, LogStatus, ModelStatus, SourceType
 from backend.app.core.errors import AppError
 from backend.app.database import connection
 from backend.app.models import Camera
@@ -75,6 +75,8 @@ class DetectionJob:
     incident_ids: list[int] = field(default_factory=list)
     recent_detections: deque = field(default_factory=lambda: deque(maxlen=20))
     delete_source_after: bool = False
+    hazards: list[str] | None = None    # hazards this job reports (None = everything the detector supports)
+    location_id: int | None = None      # location for incidents of a camera-less upload
     evidence_saved: set = field(default_factory=set, repr=False)
     stop_event: threading.Event = field(default_factory=threading.Event, repr=False)
     snapshot_jpeg: bytes | None = field(default=None, repr=False)
@@ -97,6 +99,7 @@ class DetectionJob:
             "incident_ids": list(self.incident_ids), "recent_detections": list(self.recent_detections),
             "error_code": self.error_code, "error_message": self.error_message,
             "has_snapshot": self.snapshot_jpeg is not None,
+            "hazards": list(self.hazards) if self.hazards else None, "location_id": self.location_id,
         }
 
 
@@ -125,10 +128,17 @@ class DetectionJobManager:
 
     # ------------------------------------------------------------------ control
     def submit(self, *, kind: str, source_type: SourceType, source_uri: str, source_label: str,
-               camera_id: int | None = None, delete_source_after: bool = False) -> DetectionJob:
+               camera_id: int | None = None, delete_source_after: bool = False,
+               hazards: list[HazardType] | None = None, location_id: int | None = None) -> DetectionJob:
         detector, info = self.provider.get()
         if detector is None:
             raise AppError(503, "MODEL_NOT_AVAILABLE", info.message, {"model_status": info.status.value})
+        if hazards:
+            unsupported = sorted(h.value for h in set(hazards) - detector.supported_hazards)
+            if unsupported:
+                raise AppError(422, "HAZARD_NOT_SUPPORTED",
+                               f"the current detector cannot detect {', '.join(unsupported)}",
+                               {"supported_hazards": sorted(h.value for h in detector.supported_hazards)})
         with self._lock:
             active = [j for j in self._jobs.values() if j.is_active]
             if len(active) >= self.settings.max_concurrent_jobs:
@@ -138,7 +148,9 @@ class DetectionJobManager:
                 raise AppError(409, "DETECTION_ALREADY_RUNNING", f"camera {camera_id} is already being monitored")
             job = DetectionJob(id=uuid.uuid4().hex[:12], kind=kind, source_type=source_type, source_uri=source_uri,
                                source_label=source_label, camera_id=camera_id, is_demo=detector.is_demo,
-                               delete_source_after=delete_source_after)
+                               delete_source_after=delete_source_after,
+                               hazards=sorted(h.value for h in hazards) if hazards else None,
+                               location_id=location_id)
             self._jobs[job.id] = job
             self._trim_history()
         job.thread = threading.Thread(target=self._run, args=(job, detector), name=f"detect-{job.id}", daemon=True)
@@ -172,12 +184,14 @@ class DetectionJobManager:
         job.started_at = datetime.now(timezone.utc)
         self._audit(session_factory, "DETECTION_STARTED",
                     f"job {job.id} started on {job.source_label} using {detector.name}"
+                    + (f" for {', '.join(job.hazards)}" if job.hazards else "")
                     + (" (DEMO MODE)" if detector.is_demo else ""), camera_id=job.camera_id)
 
         pipeline = HazardPipeline(detector, RiskAssessmentAgent(RiskConfig.from_settings(s)),
                                   ResponseRecommendationAgent(), PipelineConfig.from_settings(s))
         sink = DatabaseIncidentSink(session_factory, s.incident_dedup_window_seconds)
-        ctx = SourceContext(camera_id=job.camera_id, source_label=job.source_label, job_id=job.id)
+        ctx = SourceContext(camera_id=job.camera_id, source_label=job.source_label, job_id=job.id,
+                            location_id=job.location_id)
 
         pace = s.file_playback_realtime and job.source_type == SourceType.FILE
         clock = {"t0": None}
@@ -215,7 +229,8 @@ class DetectionJobManager:
             job.total_frames = source.frame_count
             self._set_camera_status(session_factory, job.camera_id, CameraStatus.ONLINE, None)
             stats = pipeline.run(source, sink, ctx, stop_event=job.stop_event, on_progress=on_progress,
-                                 on_snapshot=on_snapshot, snapshot_every=s.snapshot_every_n_processed)
+                                 on_snapshot=on_snapshot, snapshot_every=s.snapshot_every_n_processed,
+                                 hazards={HazardType(h) for h in job.hazards} if job.hazards else None)
             job.incident_ids = list(stats.incident_ids)
             job.status = JobStatus.STOPPED if stats.stopped_early else JobStatus.COMPLETED
             self._audit(session_factory, "DETECTION_FINISHED",

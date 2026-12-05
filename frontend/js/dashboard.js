@@ -27,6 +27,53 @@ export const HAZARD_LABEL = {
   FIRE: "Fire", SMOKE: "Smoke", ROAD_ACCIDENT: "Road accident", ELECTRICAL_SPARK: "Electrical spark",
   PERSON_FALL: "Person fall",
 };
+// ---------- shared hazard filter (monitoring queue, alerts, incident map) ----------
+// Hazards the demo detectors can produce. Filtering only changes what is shown; records are never altered.
+export const FILTER_HAZARDS = ["FIRE", "ROAD_ACCIDENT"];
+const HAZARD_KEY = "sentinel.hazardFilter";
+/** Selected hazard ("" = all hazards). Kept in localStorage so the three views stay in step. */
+export function getHazardFilter() {
+  const v = localStorage.getItem(HAZARD_KEY) || "";
+  return FILTER_HAZARDS.includes(v) ? v : "";
+}
+export function setHazardFilter(v) {
+  localStorage.setItem(HAZARD_KEY, FILTER_HAZARDS.includes(v) ? v : "");
+  window.dispatchEvent(new CustomEvent("hazardfilter", { detail: getHazardFilter() }));
+}
+/** Segmented All / Fire / Road accident control. Pair it with ``bindHazardFilter``. */
+export function hazardFilterControl() {
+  const cur = getHazardFilter();
+  return html`<div class="seg" role="group" aria-label="Hazard filter">${[["", "All hazards"], ...FILTER_HAZARDS.map((h) => [h, HAZARD_LABEL[h]])].map(([v, t]) =>
+    html`<button type="button" class="${v === cur ? "on" : ""}" data-hz="${v}" aria-pressed="${v === cur ? "true" : "false"}">${v ? raw(hazardIcon(v, 13)) : ""}${t}</button>`)}</div>`;
+}
+/** Wire every hazard control inside ``root``; ``onChange`` runs after the shared value changes. Returns an unbind function. */
+export function bindHazardFilter(root, onChange) {
+  const click = (e) => {
+    const b = e.target.closest("[data-hz]");
+    if (b && root.contains(b)) setHazardFilter(b.dataset.hz);
+  };
+  const changed = () => {
+    root.querySelectorAll("[data-hz]").forEach((b) => {
+      const on = b.dataset.hz === getHazardFilter();
+      b.classList.toggle("on", on);
+      b.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+    onChange(getHazardFilter());
+  };
+  root.addEventListener("click", click);
+  window.addEventListener("hazardfilter", changed);
+  return () => { root.removeEventListener("click", click); window.removeEventListener("hazardfilter", changed); };
+}
+const HAZARD_PATHS = {
+  FIRE: '<path d="M12 2c1 3.5 5 5.5 5 10a5 5 0 01-10 0c0-2 1-3.4 2-4.4.3 1.6 1.2 2.6 2.3 2.9C10.6 8 11 5 12 2z"/>',
+  ROAD_ACCIDENT: '<path d="M5 13l1.6-4.2A2 2 0 018.5 7.5h7a2 2 0 011.9 1.3L19 13"/><rect x="3.5" y="13" width="17" height="5" rx="1.5"/><circle cx="7.5" cy="18" r="1.6"/><circle cx="16.5" cy="18" r="1.6"/><path d="M12 2v2.5M7.5 3.5l1.2 2M16.5 3.5l-1.2 2"/>',
+};
+/** Inline SVG icon for a hazard (generic warning triangle for others). */
+export function hazardIcon(h, size = 16) {
+  const path = HAZARD_PATHS[h] || '<path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18v.5"/>';
+  return `<svg class="hz-icon" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${path}</svg>`;
+}
+
 export const label = (s) => HAZARD_LABEL[s] || String(s ?? "").replace(/_/g, " ").toLowerCase().replace(/^\w/, (c) => c.toUpperCase());
 
 // ---------- formatters ----------
@@ -48,7 +95,7 @@ export const incId = (id) => `INC-${String(id).padStart(5, "0")}`;
 
 // ---------- badges ----------
 export const severityBadge = (s) => html`<span class="badge sev-${s}">${s}</span>`;
-export const demoBadge = () => html`<span class="badge demo" title="Produced by the colour-heuristic demo detector, not a trained model">Demo</span>`;
+export const demoBadge = () => html`<span class="badge demo" title="Produced by a demo heuristic (fire colour or collision motion), not a trained model">Demo</span>`;
 export function statusBadge(s) {
   const cls = { OPEN: "bad", ACKNOWLEDGED: "info", IN_PROGRESS: "warn", RESOLVED: "ok", FALSE_ALARM: "outline",
     ONLINE: "ok", OFFLINE: "outline", ERROR: "bad", UNKNOWN: "outline", RUNNING: "ok", QUEUED: "warn",
@@ -73,7 +120,7 @@ export function modelBanner(model) {
   if (!model || model.model_status === "READY") return "";
   if (model.model_status === "DEMO_MODE") {
     return html`<div class="banner warn"><div><strong>Demo detector · simulation data</strong>
-      Detections come from a colour heuristic that flags fire-like regions only — not a trained hazard model.
+      Detections come from two demo heuristics — a colour heuristic for fire-like regions and a motion heuristic for vehicle collisions — not a trained hazard model.
       Feeds show the real frames the pipeline analysed; the sample source is a computer-generated clip.
       Incidents it creates are tagged <b>Demo</b>. No emergency service is contacted.</div></div>`;
   }

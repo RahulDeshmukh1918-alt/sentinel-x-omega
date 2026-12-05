@@ -81,7 +81,8 @@ class IncidentManagementAgent:
         return self.session.scalars(q).first()
 
     def record_confirmed_event(self, event: TrackEvent, risk: RiskAssessment, *, camera_id: int | None,
-                               source_label: str, is_demo: bool) -> RecordResult:
+                               source_label: str, is_demo: bool, location_id: int | None = None) -> RecordResult:
+        """``location_id`` is used only when there is no camera (e.g. an upload placed at a chosen location)."""
         now = utcnow()
         duplicate = self.find_open_duplicate(camera_id, event.hazard_type)
         if duplicate is not None:
@@ -102,7 +103,7 @@ class IncidentManagementAgent:
             status=IncidentStatus.OPEN,
             source=IncidentSource.DEMO_HEURISTIC if is_demo else IncidentSource.AI_MODEL,
             camera_id=camera_id,
-            location_id=camera.location_id if camera else None,
+            location_id=camera.location_id if camera else location_id,
             source_label=source_label[:255],
             description=self._describe(event, source_label, is_demo),
             detection_timestamp=now,

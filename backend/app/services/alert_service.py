@@ -8,7 +8,7 @@ from __future__ import annotations
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
-from backend.app.core.enums import AlertStatus, AlertType, IncidentStatus, Severity
+from backend.app.core.enums import AlertStatus, AlertType, HazardType, IncidentStatus, Severity
 from backend.app.core.errors import conflict, not_found
 from backend.app.models import Alert, Incident
 from backend.app.models.base import utcnow
@@ -47,10 +47,14 @@ class AlertAgent:
 
     def list(self, *, status: AlertStatus | None = None, severity: Severity | None = None,
              incident_id: int | None = None, incident_status: IncidentStatus | None = None,
-             offset: int = 0, limit: int = 50) -> tuple[list[Alert], int]:
+             hazard_type: HazardType | None = None, offset: int = 0, limit: int = 50) -> tuple[list[Alert], int]:
         q = select(Alert)
+        if incident_status is not None or hazard_type is not None:
+            q = q.join(Incident, Alert.incident_id == Incident.id)
         if incident_status is not None:
-            q = q.join(Incident, Alert.incident_id == Incident.id).where(Incident.status == incident_status)
+            q = q.where(Incident.status == incident_status)
+        if hazard_type is not None:
+            q = q.where(Incident.incident_type == hazard_type)
         if status is not None:
             q = q.where(Alert.status == status)
         if severity is not None:

@@ -50,7 +50,8 @@ class DatabaseIncidentSink:
             try:
                 agent = IncidentManagementAgent(session, self.dedup_window_seconds)
                 result = agent.record_confirmed_event(event, risk, camera_id=ctx.camera_id,
-                                                      source_label=ctx.source_label, is_demo=event.is_demo)
+                                                      source_label=ctx.source_label, is_demo=event.is_demo,
+                                                      location_id=ctx.location_id)
                 incident = result.incident
                 alerts = AlertAgent(session)
                 demo = " [DEMO]" if event.is_demo else ""

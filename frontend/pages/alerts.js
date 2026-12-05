@@ -3,7 +3,8 @@
 import { api, session } from "../js/api.js";
 import { dismissIncident } from "../js/actions.js";
 import {
-  $, ACTIVE, SEVERITIES, donut, errorToast, fmtTime, html, incId, label, mount, options, raw, relTime, severityBadge, toast,
+  $, ACTIVE, SEVERITIES, bindHazardFilter, donut, errorToast, fmtTime, getHazardFilter, hazardFilterControl, hazardIcon,
+  html, incId, label, mount, options, raw, relTime, severityBadge, toast,
 } from "../js/dashboard.js";
 
 const BELL = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 006 8c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 01-3.4 0"/></svg>';
@@ -27,11 +28,12 @@ export async function render(root, { refreshSummary }) {
 
   mount(root, html`<div class="desk">
     <section class="card"><div class="card-head"><div><h2>Alert queue</h2><div class="muted small" id="a-count">—</div></div><div class="spacer"></div>
+        <div class="field"><label>Hazard</label>${hazardFilterControl()}</div>
         <div class="field" style="min-width:150px"><label for="a-view">Show</label><select id="a-view">${Object.entries(VIEWS).map(([k, v]) => html`<option value="${k}" ${k === state.view ? "selected" : ""}>${v.label}</option>`)}</select></div>
         <div class="field" style="min-width:150px"><label for="a-sev">Severity</label><select id="a-sev">${options(SEVERITIES, "", { blank: "All" })}</select></div></div>
       <div class="card-body flush" id="alert-list"><div class="loading">Loading alerts…</div></div><div class="pager" id="a-pager"></div></section>
     <aside class="grid">
-      <section class="card"><div class="card-head"><div><h2>Alert handling</h2><div class="muted small">Live counts from the database</div></div></div>
+      <section class="card"><div class="card-head"><div><h2>Alert handling</h2><div class="muted small">Live counts from the database · all hazards</div></div></div>
         <div class="card-body" id="a-states"><div class="loading">Loading…</div></div></section>
       <div class="banner info"><div>Alerts appear on this dashboard only. Acknowledging or dismissing updates the queue and the audit trail; no SMS, e-mail, siren or emergency dispatch is triggered.</div></div>
     </aside></div>`);
@@ -46,13 +48,14 @@ export async function render(root, { refreshSummary }) {
   }
 
   async function load() {
-    const page = await api.alerts({ ...VIEWS[state.view].query, severity: state.severity, page: state.page, page_size: 20 });
+    const hz = getHazardFilter();
+    const page = await api.alerts({ ...VIEWS[state.view].query, severity: state.severity, hazard_type: hz, page: state.page, page_size: 20 });
     items = page.items;
-    $("#a-count", root).textContent = `${page.total} ${VIEWS[state.view].label.toLowerCase()}${state.severity ? ` · ${state.severity}` : ""}`;
+    $("#a-count", root).textContent = `${page.total} ${VIEWS[state.view].label.toLowerCase()}${hz ? ` · ${label(hz).toLowerCase()}` : ""}${state.severity ? ` · ${state.severity}` : ""}`;
     $("#alert-list", root).innerHTML = String(items.length ? html`${items.map((a) => html`<div class="alert-row">
       <span class="bell ${a.status === "UNACKNOWLEDGED" ? "" : "done"}">${raw(BELL)}</span>
       <div class="main-col">
-        <div class="title">${label(a.incident_type)} · ${a.location_name || a.camera_name || "unknown location"}</div>
+        <div class="title">${raw(hazardIcon(a.incident_type, 15))} ${label(a.incident_type)} · ${a.location_name || a.camera_name || "unknown location"}</div>
         <div class="muted small mono">ALT-${String(a.id).padStart(4, "0")} · ${incId(a.incident_id)} · ${a.alert_type.replace(/_/g, " ").toLowerCase()} · <span title="${fmtTime(a.created_at)}">${relTime(a.created_at)}</span>${a.acknowledged_at ? ` · acknowledged ${relTime(a.acknowledged_at)}` : ""}</div>
         <div class="dim small">${a.message}</div>
         <div class="btn-row" style="margin-top:4px"><a class="btn sm" href="#/incident/${a.incident_id}">View incident</a>
@@ -60,7 +63,8 @@ export async function render(root, { refreshSummary }) {
           ${canOperate && ACTIVE.includes(a.incident_status) ? html`<button class="btn sm" data-dismiss="${a.incident_id}">Dismiss</button>` : ""}</div>
       </div>
       <div class="side-col">${severityBadge(a.severity)}${alertState(a)}</div></div>`)}`
-      : html`<div class="empty">${state.view === "active" ? "No active alerts — every alert has been handled." : "No alerts match."}</div>`);
+      : html`<div class="empty">${getHazardFilter() ? `No ${VIEWS[state.view].label.toLowerCase()} for ${label(getHazardFilter()).toLowerCase()}.`
+        : state.view === "active" ? "No active alerts — every alert has been handled." : "No alerts match."}</div>`);
     $("#a-pager", root).innerHTML = String(html`<span class="muted">page ${page.page} of ${page.pages}</span>
       <button class="btn sm" data-page="${page.page - 1}" ${page.page <= 1 ? "disabled" : ""}>Previous</button>
       <button class="btn sm" data-page="${page.page + 1}" ${page.page >= page.pages ? "disabled" : ""}>Next</button>`);
@@ -88,7 +92,8 @@ export async function render(root, { refreshSummary }) {
     } catch (err) { errorToast(err); if (ack) ack.disabled = false; }
   });
 
+  const unbindHz = bindHazardFilter(root, () => { state.page = 1; load().catch(errorToast); });
   await reload();
   const t = setInterval(() => reload().catch(() => {}), 8000);
-  return () => clearInterval(t);
+  return () => { clearInterval(t); unbindHz(); };
 }
