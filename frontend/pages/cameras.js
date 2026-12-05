@@ -77,7 +77,7 @@ export async function render(root) {
             <span class="ov br">${c.source_type}${c.source_type === "FILE" ? " · sample clip" : ""}</span></div>
         </div>
         <div class="body">
-          <div class="btn-row" style="justify-content:space-between"><div><b>${camCode(c.id)}</b> <span class="dim">${c.name}</span></div>${statusBadge(c.status)}</div>
+          <div class="btn-row" style="justify-content:space-between"><div><a href="#/camera/${c.id}"><b>${camCode(c.id)}</b> <span class="dim">${c.name}</span></a></div>${statusBadge(c.status)}</div>
           <dl class="rows">
             <dt>Source</dt><dd class="mono" title="${c.source_display}">${c.source_type} · ${c.source_display.length > 28 ? c.source_display.slice(0, 27) + "…" : c.source_display}</dd>
             <dt>Last heartbeat</dt><dd title="${fmtTime(c.last_seen_at)}">${c.last_seen_at ? relTime(c.last_seen_at) : "never"}</dd>
@@ -88,6 +88,7 @@ export async function render(root) {
           </dl>
           ${c.last_error ? html`<div class="banner danger small"><div>${c.last_error}</div></div>` : ""}
           <div class="acts">
+            <a class="btn sm" href="#/camera/${c.id}">Details</a>
             <a class="btn sm" href="#/monitoring">View in monitoring</a>
             ${canOperate ? (c.monitoring_job_id ? html`<button class="btn sm danger" data-stop="${c.monitoring_job_id}">Stop</button>`
               : html`<button class="btn sm" data-start="${c.id}" ${enabled ? "" : "disabled"}>Start monitoring</button>`) : ""}

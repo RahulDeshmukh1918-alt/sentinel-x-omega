@@ -73,3 +73,32 @@ def test_whole_frame_change_resets_instead_of_reporting():
     bright = np.full((240, 320, 3), 220, dtype=np.uint8)  # e.g. exposure jump / scene cut
     assert h.detect(bright) == []
     assert h._impacts == [] and h._tracks == []
+
+
+# ---------------------------------------------------------------- AABB collision-candidate stage
+from backend.app.ai.detector import aabb_proximity, collision_pairs  # noqa: E402
+
+
+def test_aabb_overlapping_boxes_are_candidates():
+    assert aabb_proximity((0, 0, 40, 20), (30, 10, 70, 30))
+    assert aabb_proximity((0, 0, 40, 20), (10, 5, 20, 15))  # one inside the other
+
+
+def test_aabb_separated_boxes_are_not_candidates():
+    assert not aabb_proximity((0, 0, 40, 20), (60, 0, 100, 20))   # 20 px gap on x
+    assert not aabb_proximity((0, 0, 40, 20), (0, 40, 40, 60))    # gap on y only
+    assert not aabb_proximity((0, 0, 40, 20), (45, 25, 85, 45))   # diagonal, apart on both axes
+
+
+def test_aabb_near_collision_within_tolerance():
+    # half-width sum 40 -> 5 % = 2 px: a 1 px gap is a candidate, a 3 px gap is not
+    assert aabb_proximity((0, 0, 40, 20), (41, 0, 81, 20))
+    assert not aabb_proximity((0, 0, 40, 20), (43, 0, 83, 20))
+    assert aabb_proximity((0, 0, 40, 20), (43, 0, 83, 20), tolerance=0.1)
+    assert aabb_proximity((0, 0, 40, 20), (40, 0, 80, 20))  # touching edges
+
+
+def test_collision_pairs_checks_every_pair_of_several_vehicles():
+    boxes = [(0, 0, 40, 20), (38, 0, 78, 20), (200, 200, 240, 220), (239, 200, 280, 220), (500, 0, 540, 20)]
+    assert collision_pairs(boxes) == [(0, 1), (2, 3)]
+    assert collision_pairs([]) == [] and collision_pairs([(0, 0, 1, 1)]) == []

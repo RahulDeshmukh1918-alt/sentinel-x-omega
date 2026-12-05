@@ -219,7 +219,19 @@ Tables: `users`, `locations`, `cameras`, `incidents`, `detections`, `alerts`,
 
 The road-accident classifier from the team's earlier project
 [CCTVAccidentDetection](https://github.com/iamreubengm/CCTVAccidentDetection) (commit `87991eb`,
-`ANN_model.h5`) confirms every collision candidate of the demo motion heuristic. As in the original
+`ANN_model.h5`) confirms every collision candidate of the demo motion heuristic.
+
+How the reference pipeline maps onto this project:
+
+| Reference stage | Here |
+|---|---|
+| A. Vehicle detection (YOLOv4 trained on cars) | **Not available** — no vehicle-detector weights are in either repository. Moving foreground blobs (MOG2) stand in for vehicles. |
+| B. AABB collision candidates | `aabb_proximity` / `collision_pairs` in `backend/app/ai/detector.py` (same rule as the original `proximityCheck`: overlap, or a gap under 5 % of the summed half-sizes). Two moving blobs must pass it before a merge counts; it is not proof of a collision. |
+| C. DenseNet-201 + ANN classifier | The team's trained `ANN_model.h5`, loaded and used as described below. |
+| D. Result | Detections → temporal confirmation (5 of 8 samples) → incident, alert, map. |
+
+The reference README quotes a threshold of 0.82; its server code uses 0.84, which is the default
+here (`ACCIDENT_CLASSIFIER_THRESHOLD` changes it). As in the original
 code, the candidate region plus a margin is cropped, converted to grayscale at 224×224, turned into
 DenseNet-201 (ImageNet) features and scored by the dense network; only scores ≥ 0.84 count as an
 accident, and the incident's confidence is that score. Install it with
@@ -277,12 +289,19 @@ parameters, not validated predictions**. To train a real model see [ml/README.md
    changes what is shown.
 3. **Incident Map** (sidebar → System): a street map (OpenStreetMap; needs internet for the tiles)
    with every location, its cameras, and each active incident at its camera's location — fire or
-   car icon, colour = severity. Click an incident marker to open it.
-4. **Analyse a video file**: pick *Detect: Road accident only* (or Fire, or all), optionally a
+   car icon, colour = severity, incident id (`INC-00001`) above the pin. Click an incident marker to
+   open it; incidents without coordinates are listed as *not on map*.
+4. **Cameras** → **Details** (or click a camera name on Live Monitoring or in a map popup) opens the
+   camera page: source, location and coordinates, monitoring state, which detector runs (with or
+   without the accident classifier), the last analysed frame and the camera's incident history with
+   *show on map* links.
+5. **Analyse a video file**: pick *Detect: Road accident only* (or Fire, or all), optionally a
    camera, or — with no camera — a **location**. The result panel shows the job's progress and only
    the incidents the pipeline actually confirmed (or *No incident confirmed*). Incidents from a
    camera-less upload are placed at the chosen location and marked **approximate**;
-   *show on map* jumps to them.
+   *show on map* jumps to them. With the team accident classifier installed, uploads are confirmed
+   by it: a real CCTV accident clip such as the team's `V7.mp4` gives a Road Accident incident,
+   while the computer-generated junction clip is rejected (*No incident confirmed*).
 
 **Command-line demo (no server)**
 
@@ -313,15 +332,16 @@ Test plan, coverage of each requirement and the execution record:
 * No trained hazard model is included; accuracy figures do not exist yet.
 * The demo fire heuristic reacts to any bright orange/red region.
 * The demo collision heuristic only tracks moving blobs (it does not recognise vehicles). On 14 real
-  CCTV clips it flagged 9 of 12 accident clips — without verifying that it flagged the moment of the
-  crash — and **both no-accident clips** (false alarms from traffic, trees, shadows). It is a
-  pipeline demonstration, not an accident detector.
+  CCTV clips (with the AABB stage) it flagged 8 of 12 accident clips — without verifying that it flagged
+  the moment of the crash — and **both no-accident clips** (false alarms from traffic, trees, shadows).
+  It is a pipeline demonstration, not an accident detector.
 * With the team accident classifier as confirmation, the same 14 clips gave **no false alarms** but
   only **3 of 12** accident clips (V4, V7, V10). The classifier also rejects the computer-generated
   junction clip, so the `Highway Junction` demo camera runs without it (heuristic only); uploading
   that clip gives no incident while the classifier is active. Its crops come from motion blobs,
-  not the YOLO vehicle boxes the original project used, which likely costs recall. On a CPU, DenseNet-201 runs
-  at about 1–2× real time on most clips but up to ~9× slower than real time on busy scenes.
+  not the YOLO vehicle boxes the original project used, which likely costs recall. On a CPU the whole
+  pipeline with the classifier was faster than real time on 10 of 14 clips and at most ~2.7× slower
+  on busy scenes (measured on this development machine).
 * Bounding-box detection is a weak fit for accidents and falls.
 * The incident map needs internet for the street tiles (markers still work offline). Incidents from
   camera-less uploads sit at the location the operator chose, which is not verified.

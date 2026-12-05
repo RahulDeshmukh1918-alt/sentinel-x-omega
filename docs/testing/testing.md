@@ -74,6 +74,27 @@ The integration and end-to-end tests skipped on 2026-10-14 were executed on 2026
   clip created no incident, uploading V7 created a demo incident with label
   `motion+team_classifier:accident`, score 0.886.
 
+### Full demo verification (2026-12-06)
+
+* AABB stage: 4 new unit tests (overlapping, separated, near-collision within/outside tolerance,
+  several vehicles) in `tests/unit/test_collision_heuristic.py`. Full suite: **207 passed**.
+* Real clips with the AABB stage, heuristic alone → with classifier: V1, P3, V5, V6, V12 flagged →
+  none; V4, V7, V10 confirmed; V11 no longer flagged by the heuristic; FP1 1 incident (was 2) →
+  none; FP2 2 → none. With the classifier: 3 of 12 accident clips, 0 false alarms (unchanged);
+  pipeline CPU time 0.5–35 s for 7–18 s clips.
+* Browser E2E on a fresh database, classifier ACTIVE (`e2e_demo`, 44 checks, **44/44**, no console
+  or server errors): seed (twice, no duplicates), Highway Junction camera → one Road Accident
+  incident at 4.0 s without the classifier, fire camera → one Fire incident, hazard filters on
+  queue/alerts/map, map pins with ids, pin → incident detail, camera detail page, dashboard summary
+  equal to database counts, upload of the team's real clip V7 → incident confirmed by the classifier
+  at the chosen (approximate) location, synthetic clip upload → rejected, Fire-only upload → none,
+  viewer permissions.
+* Original dashboard E2E (28 checks): **28/28**.
+* All 17 routes × 3 roles opened: no page errors (the only console entry is the deliberate 404 of
+  `#/camera/999`, which shows a "does not exist" message).
+* Fixed: a Leaflet error (`_leaflet_pos` of undefined) when leaving the map during a zoom
+  animation; reproduced with a navigation stress test, clean after the fix.
+
 ## Not covered by automated tests
 
 * The browser dashboard is not covered by `pytest`; it was exercised by a scripted browser run (above) and the manual checklist below.

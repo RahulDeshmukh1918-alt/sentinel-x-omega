@@ -9,6 +9,7 @@ API docs: http://localhost:8000/docs   Dashboard: http://localhost:8000/
 from __future__ import annotations
 
 import logging
+import threading
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -49,6 +50,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         settings.upload_path.mkdir(parents=True, exist_ok=True)
         logger.info("%s %s started (detector mode: %s)", settings.app_name, settings.app_version,
                     settings.detector_mode)
+        # Build the detector now (TensorFlow + the accident classifier can take several seconds) instead
+        # of inside the first dashboard request after a restart. Requests that arrive earlier still wait
+        # for the same build (the provider is locked), they never see a half-built detector.
+        threading.Thread(target=app.state.job_manager.provider.get, name="detector-warmup", daemon=True).start()
         yield
         app.state.job_manager.stop_all()
         logger.info("shutdown complete")
