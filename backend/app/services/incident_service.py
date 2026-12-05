@@ -12,6 +12,7 @@ from backend.app.core.enums import (
     ACTIVE_INCIDENT_STATUSES, HazardType, IncidentSource, IncidentStatus, LogStatus, ResponseActionStatus, Severity,
 )
 from backend.app.core.errors import AppError, bad_request, conflict, not_found
+from backend.app.core.labels import change, incident_ref, label
 from backend.app.models import Camera, Detection, Incident, Location, ResponseAction
 from backend.app.models.base import as_utc, utcnow
 from backend.app.services.alert_service import AlertAgent
@@ -90,8 +91,8 @@ class IncidentManagementAgent:
             escalated = self._apply_event(duplicate, event, risk, added_hits=event.total_hits, now=now)
             self._add_detections(duplicate, event, camera_id)
             self.audit.record("INCIDENT_MERGED", "incident_agent",
-                              f"event track {event.track_id} merged into open incident {duplicate.id} "
-                              f"(same camera and hazard within dedup window)",
+                              f"new event merged into open {incident_ref(duplicate.id)} "
+                              f"(same camera and hazard within the de-duplication window)",
                               entity_type="incident", entity_id=duplicate.id)
             return RecordResult(duplicate, created=False, escalated=escalated, previous_severity=previous)
 
@@ -115,7 +116,7 @@ class IncidentManagementAgent:
         self.session.flush()
         self._add_detections(incident, event, camera_id)
         self.audit.record("INCIDENT_CREATED", "incident_agent",
-                          f"{event.hazard_type.value} incident created; {risk.explain()}",
+                          f"{label(event.hazard_type)} incident created; {risk.explain()}",
                           entity_type="incident", entity_id=incident.id)
         return RecordResult(incident, created=True, escalated=False)
 
@@ -128,7 +129,7 @@ class IncidentManagementAgent:
         escalated = self._apply_event(incident, event, risk, added_hits=added_hits, now=utcnow())
         if escalated:
             self.audit.record("INCIDENT_ESCALATED", "incident_agent",
-                              f"severity {previous.value} -> {incident.severity.value}; {risk.explain()}",
+                              f"severity {change(previous, incident.severity)}; {risk.explain()}",
                               entity_type="incident", entity_id=incident.id)
         return RecordResult(incident, created=False, escalated=escalated, previous_severity=previous)
 
@@ -156,8 +157,8 @@ class IncidentManagementAgent:
 
     @staticmethod
     def _describe(event: TrackEvent, source_label: str, is_demo: bool) -> str:
-        prefix = "[DEMO HEURISTIC - not a validated detection] " if is_demo else ""
-        return (f"{prefix}{event.hazard_type.value.replace('_', ' ').title()} detected on {source_label}: "
+        prefix = "[Demo detector — not a validated detection] " if is_demo else ""
+        return (f"{prefix}{label(event.hazard_type)} detected on {source_label}: "
                 f"first seen at {event.first_time_s:.1f}s (frame {event.first_frame}), confirmed after "
                 f"{event.total_hits} positive sampled frames, peak confidence {event.max_confidence:.2f}.")
 
@@ -179,7 +180,7 @@ class IncidentManagementAgent:
         )
         self.session.add(incident)
         self.session.flush()
-        self.audit.record("INCIDENT_REPORTED", "incident_agent", f"manual {hazard_type.value} report",
+        self.audit.record("INCIDENT_REPORTED", "incident_agent", f"manual {label(hazard_type).lower()} report",
                           user_id=user_id, entity_type="incident", entity_id=incident.id)
         return incident
 
@@ -191,12 +192,12 @@ class IncidentManagementAgent:
         if status is not None and status != incident.status:
             if status not in ALLOWED_TRANSITIONS[incident.status]:
                 raise AppError(409, "INVALID_STATUS_TRANSITION",
-                               f"cannot change status from {incident.status.value} to {status.value}",
+                               f"cannot change status from {label(incident.status)} to {label(status)}",
                                {"allowed": sorted(s.value for s in ALLOWED_TRANSITIONS[incident.status])})
-            changes.append(f"status {incident.status.value} -> {status.value}")
+            changes.append(f"status {change(incident.status, status)}")
             incident.status = status
         if severity is not None and severity != incident.severity:
-            changes.append(f"severity {incident.severity.value} -> {severity.value} (operator override)")
+            changes.append(f"severity {change(incident.severity, severity)} (operator override)")
             incident.severity = severity
         if description is not None and description != incident.description:
             changes.append("description updated")
@@ -210,7 +211,7 @@ class IncidentManagementAgent:
                           entity_type="incident", entity_id=incident.id)
         if acknowledge_alerts:
             AlertAgent(self.session).acknowledge_open_for_incident(
-                incident.id, user_id, f"with incident status {incident.status.value}")
+                incident.id, user_id, f"incident {label(incident.status).lower()}")
         self.session.commit()
         return incident
 
@@ -222,23 +223,23 @@ class IncidentManagementAgent:
         if action is None or action.incident_id != incident_id:
             raise not_found("response_action", action_id)
         reason = f"; note: {note.strip()}" if note and note.strip() else ""
-        label = f"recommendation {action.id} ({action.priority.value} {action.recommended_department})"
+        what = f"recommendation {action.id} ({action.priority.value} {action.recommended_department})"
         if decision == "ESCALATED":
             if action.status not in RESPONSE_OPEN_STATUSES:
                 raise conflict("RESPONSE_ALREADY_DECIDED",
-                               f"recommendation {action.id} is already {action.status.value}")
+                               f"recommendation {action.id} is already {label(action.status).lower()}")
             self.audit.record("RESPONSE_ESCALATED", "response_agent",
-                              f"{label} marked for second human review{reason}", status=LogStatus.WARNING,
+                              f"{what} marked for second human review{reason}", status=LogStatus.WARNING,
                               user_id=user_id, entity_type="incident", entity_id=incident_id)
         else:
             new = ResponseActionStatus(decision)
             allowed = RESPONSE_TRANSITIONS[action.status]
             if new not in allowed:
                 raise AppError(409, "INVALID_RESPONSE_TRANSITION",
-                               f"cannot change recommendation from {action.status.value} to {new.value}",
+                               f"cannot change recommendation from {label(action.status)} to {label(new)}",
                                {"allowed": sorted(s.value for s in allowed)})
             self.audit.record(f"RESPONSE_{new.value}", "response_agent",
-                              f"{label}: {action.status.value} -> {new.value} (operator decision, "
+                              f"{what}: {change(action.status, new)} (operator decision, "
                               f"not dispatched){reason}", user_id=user_id, entity_type="incident",
                               entity_id=incident_id)
             action.status = new

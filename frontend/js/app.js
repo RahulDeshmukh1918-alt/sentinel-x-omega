@@ -140,7 +140,7 @@ function renderStatus(health, summary) {
   if (box && summary) {
     const st = summary.model.model_status;
     box.innerHTML = String(st === "DEMO_MODE"
-      ? html`<div class="mode-box"><b>Simulation mode</b>Demo detectors (fire colour + collision motion heuristics). No live emergency dispatch.</div>`
+      ? html`<div class="mode-box"><b>Demo mode</b>Demo detectors (fire colour, collision motion) on prerecorded clips. Recommendations only — no emergency dispatch.</div>`
       : st === "READY" ? html`<div class="mode-box ok"><b>Model ready</b>Trained model loaded. Recommendations only — no dispatch.</div>`
         : html`<div class="mode-box bad"><b>Detection off</b>No usable model is configured.</div>`);
   }

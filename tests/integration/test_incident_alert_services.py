@@ -62,7 +62,7 @@ def test_demo_events_are_labelled(db_session, risk, camera):
     r = IncidentManagementAgent(db_session).record_confirmed_event(
         event(demo=True), risk.assess(HazardType.FIRE, 0.8, 5), camera_id=camera.id, source_label="c", is_demo=True)
     assert r.incident.source == IncidentSource.DEMO_HEURISTIC
-    assert r.incident.description.startswith("[DEMO HEURISTIC")
+    assert r.incident.description.startswith("[Demo detector")
 
 
 def test_duplicate_within_window_is_merged(db_session, risk, camera):

@@ -1,5 +1,5 @@
 import { api, apiBase, session, setApiBase } from "../js/api.js";
-import { $, html, mount, toast } from "../js/dashboard.js";
+import { $, html, label, mount, toast } from "../js/dashboard.js";
 
 export async function render(root) {
   const user = session.user;
@@ -10,7 +10,7 @@ export async function render(root) {
 
   mount(root, html`<div class="grid cols-2">
     <section class="card"><div class="card-head"><h2>Account</h2></div><div class="card-body"><dl class="kv">
-      <dt>Name</dt><dd>${user.name}</dd><dt>E-mail</dt><dd>${user.email}</dd><dt>Role</dt><dd>${user.role}</dd></dl></div></section>
+      <dt>Name</dt><dd>${user.name}</dd><dt>E-mail</dt><dd>${user.email}</dd><dt>Role</dt><dd>${label(user.role)}</dd></dl></div></section>
     <section class="card"><div class="card-head"><h2>System</h2></div><div class="card-body"><dl class="kv">
       <dt>API</dt><dd class="mono">${apiBase()}</dd><dt>Status</dt><dd>${health.status} · database ${health.database}</dd>
       <dt>Version</dt><dd>${cfg.app_version} (${cfg.environment})</dd><dt>Detector mode</dt><dd>${cfg.detector_mode} · weights file ${cfg.model_weights_file} ${health.model_weights_present ? "(present)" : "(missing)"}</dd>
@@ -26,8 +26,8 @@ export async function render(root) {
         <dt>Max upload</dt><dd class="mono">${cfg.max_upload_mb} MB</dd></dl>
       <dl class="kv"><dt>Weights</dt><dd class="mono">conf ${cfg.risk_weights.confidence} · persist ${cfg.risk_weights.persistence} · sev ${cfg.risk_weights.severity}</dd>
         <dt>Persistence saturates</dt><dd class="mono">${cfg.persistence_saturation_frames} frames</dd>
-        ${bands.map(([k, [a, b]]) => html`<dt>${k}</dt><dd class="mono">${a} – ${b}</dd>`)}</dl>
-      <dl class="kv">${thr.map(([k, v]) => html`<dt>${k}</dt><dd class="mono">conf ≥ ${v} · factor ${cfg.hazard_severity_factors[k]}</dd>`)}</dl>
+        ${bands.map(([k, [a, b]]) => html`<dt>${label(k)} risk</dt><dd class="mono">${a} – ${b}</dd>`)}</dl>
+      <dl class="kv">${thr.map(([k, v]) => html`<dt>${label(k)}</dt><dd class="mono">conf ≥ ${v} · factor ${cfg.hazard_severity_factors[k]}</dd>`)}</dl>
     </div><div class="card-body" style="border-top:1px solid var(--border)"><p class="muted" style="margin:0;font-size:12px">Weights, severity factors and bands are prototype design parameters. The risk score has not been experimentally validated.</p></div></section>
   ${canAudit ? html`<div class="banner info"><div><strong>Audit trail</strong>The full audit log has its own page: <a href="#/logs">System Logs</a>.</div></div>` : ""}`);
 

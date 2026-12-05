@@ -74,7 +74,9 @@ export function hazardIcon(h, size = 16) {
   return `<svg class="hz-icon" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${path}</svg>`;
 }
 
-export const label = (s) => HAZARD_LABEL[s] || String(s ?? "").replace(/_/g, " ").toLowerCase().replace(/^\w/, (c) => c.toUpperCase());
+/** Same special cases as backend/app/core/labels.py. */
+const TERM = { DEMO_HEURISTIC: "Demo detector", MANUAL_REPORT: "Manual report", INCIDENT_CREATED: "New incident", FALSE_ALARM: "False alarm", IN_PROGRESS: "In progress" };
+export const label = (s) => HAZARD_LABEL[s] || TERM[s] || String(s ?? "").replace(/_/g, " ").toLowerCase().replace(/^\w/, (c) => c.toUpperCase());
 
 // ---------- formatters ----------
 export function fmtTime(iso) {
@@ -95,7 +97,7 @@ export const incId = (id) => `INC-${String(id).padStart(5, "0")}`;
 
 // ---------- badges ----------
 export const severityBadge = (s) => html`<span class="badge sev-${s}">${s}</span>`;
-export const demoBadge = () => html`<span class="badge demo" title="Produced by a demo heuristic (fire colour or collision motion), not a trained model">Demo</span>`;
+export const demoBadge = () => html`<span class="badge demo" title="Produced by a demo detector (fire colour or collision motion), not a trained model">Demo</span>`;
 export function statusBadge(s) {
   const cls = { OPEN: "bad", ACKNOWLEDGED: "info", IN_PROGRESS: "warn", RESOLVED: "ok", FALSE_ALARM: "outline",
     ONLINE: "ok", OFFLINE: "outline", ERROR: "bad", UNKNOWN: "outline", RUNNING: "ok", QUEUED: "warn",
@@ -113,7 +115,7 @@ export function modelBadge(model) {
   if (!model) return "";
   const st = model.model_status;
   if (st === "READY") return html`<span class="badge ok" title="${model.message}">Model ready</span>`;
-  if (st === "DEMO_MODE") return html`<span class="badge demo" title="${model.message}">Demo detector</span>`;
+  if (st === "DEMO_MODE") return html`<span class="badge demo" title="${model.message}">Demo mode</span>`;
   return html`<span class="badge bad" title="${model.message}">Model not available</span>`;
 }
 export function modelBanner(model) {
@@ -121,12 +123,11 @@ export function modelBanner(model) {
   if (model.model_status === "DEMO_MODE") {
     const clf = model.accident_classifier;
     const confirm = clf && clf.state === "ACTIVE"
-      ? html` Collision candidates must also be confirmed by the team accident classifier (DenseNet-201 + ANN, score ≥ ${clf.threshold}).`
+      ? html` Possible collisions must also be confirmed by the team accident classifier (score ≥ ${clf.threshold}).`
       : "";
-    return html`<div class="banner warn"><div><strong>Demo detector · simulation data</strong>
-      Detections come from two demo heuristics — a colour heuristic for fire-like regions and a motion heuristic for vehicle collisions — not a trained hazard model.${confirm}
-      Feeds show the real frames the pipeline analysed; the sample source is a computer-generated clip.
-      Incidents it creates are tagged <b>Demo</b>. No emergency service is contacted.</div></div>`;
+    return html`<div class="banner warn"><div><strong>Demo mode</strong>
+      Hazards are found by two demo detectors — fire colour and collision motion — not a trained hazard model.${confirm}
+      Camera feeds are prerecorded demo clips; incidents they create are tagged <b>Demo</b>. No emergency service is contacted.</div></div>`;
   }
   return html`<div class="banner danger"><div><strong>Detection model not available</strong>${model.message}</div></div>`;
 }
@@ -143,6 +144,17 @@ export function timeHMS(iso) {
 }
 export const actor = (entry) => entry.user_name || "system";
 export const place = (i) => i.location_name || i.camera_name || i.source_label || "unknown location";
+/** Where an incident came from: its camera, an uploaded file, or a manual report. */
+export function sourceName(i) {
+  if (i.camera_id) return `${camCode(i.camera_id)} · ${i.camera_name}`;
+  if (i.source === "MANUAL" || i.source_label === "manual report") return "Manual report";
+  return i.source_label ? `Upload · ${i.source_label}` : "—";
+}
+/** Audit-trail module ids -> names shown in the dashboard. */
+export const MODULE_LABEL = {
+  auth: "Sign-in", incident_agent: "Incidents", alert_agent: "Alerts", response_agent: "Response",
+  detection_service: "Detection", incident_workflow: "Detection", cameras: "Cameras",
+};
 
 // ---------- charts (pure SVG, driven by API data) ----------
 export function columnChart(points, { height = 170, color = "var(--accent)" } = {}) {

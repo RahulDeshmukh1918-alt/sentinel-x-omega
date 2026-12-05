@@ -1,17 +1,29 @@
-// Incident map: OpenStreetMap street map (Leaflet, vendored) with every location, its cameras and the
-// active incidents placed at their camera's location (or the location chosen for a camera-less upload).
-// All markers come from the API and refresh every few seconds. Street tiles need internet; without it the
-// markers are still placed by their stored coordinates. Clicking an incident marker opens the incident.
+// Incident map: OpenStreetMap street map (Leaflet, vendored) with every location, its cameras (coloured by
+// status) and incidents. Two views:
+//   * Active    — each active incident as a pin at its camera's location (or the location chosen for a
+//                 camera-less upload, drawn as "approximate").
+//   * 7 / 30 days — hotspots: one circle per location sized by its incident count in the period and
+//                 coloured by the worst severity seen there (all statuses, so resolved ones count too).
+// Clicking a pin, camera or hotspot shows it in the side panel without leaving the map. Everything comes
+// from the API and refreshes every 5 s. Street tiles need internet; markers are placed by stored coordinates.
 import { api, session } from "../js/api.js";
 import {
-  $, FILTER_HAZARDS, bindHazardFilter, bySeverityThenTime, camCode, errorToast, escapeHtml, getHazardFilter,
-  hazardFilterControl, hazardIcon, html, incId, label, modalForm, mount, raw, relTime, severityBadge, statusBadge, toast,
+  $, ACTIVE, FILTER_HAZARDS, bindHazardFilter, bySeverityThenTime, camCode, errorToast, escapeHtml, fmtPct, fmtTime,
+  getHazardFilter, hazardFilterControl, hazardIcon, html, incId, label, modalForm, mount, raw, relTime,
+  severityBadge, sourceName, statusBadge, toast,
 } from "../js/dashboard.js";
 
 const TILE_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
 const TILE_ATTRIBUTION = '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> contributors';
 const PIN = 30;      // incident marker size (px)
-const SPREAD = 30;   // distance between incidents that share a location (px)
+const CAM = 24;      // camera marker size (px)
+const SPREAD = 32;   // distance of incidents / cameras from their location point (px)
+const SEV_RANK = { CRITICAL: 4, HIGH: 3, MEDIUM: 2, LOW: 1 };
+const SEV_HEX = { CRITICAL: "#ef4b52", HIGH: "#f08a2c", MEDIUM: "#e9b949", LOW: "#8fa2bf" };
+const VIEWS = [["active", "Active"], ["7", "Last 7 days"], ["30", "Last 30 days"]];
+const VIEW_KEY = "sentinel.mapView";
+const CAM_KEY = "sentinel.mapCameras";
+const CAMERA_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8a2 2 0 012-2h2.5l1.5-2h6l1.5 2H19a2 2 0 012 2v10a2 2 0 01-2 2H5a2 2 0 01-2-2z"/><circle cx="12" cy="13" r="3.5"/></svg>';
 
 let leafletLoading = null;
 /** Load the vendored Leaflet once (script + stylesheet). Resolves to window.L. */
@@ -33,49 +45,59 @@ function loadLeaflet() {
   return leafletLoading;
 }
 
-const sourceTag = (c) => (c.source_type === "FILE" ? "demo sample clip" : c.source_type === "WEBCAM" ? "webcam" : "RTSP stream");
+const sourceTag = (c) => (c.source_type === "FILE" ? "demo clip" : c.source_type === "WEBCAM" ? "webcam" : "RTSP stream");
+/** Camera state shown on the map: monitoring (job running) > online > offline/error > unknown. */
+function camState(c) {
+  if (c.monitoring_job_id) return ["monitoring", "Monitoring"];
+  if (c.status === "ONLINE") return ["online", "Online"];
+  if (c.status === "OFFLINE" || c.status === "ERROR") return ["offline", label(c.status)];
+  return ["unknown", "Not started"];
+}
+const worst = (items) => items.reduce((w, i) => (SEV_RANK[i.severity] > SEV_RANK[w] ? i.severity : w), "LOW");
+const isApprox = (i) => !i.camera_id;
 
-function locationPopup(l, cams, incs) {
-  return String(html`<div class="map-pop">
-    <b>${l.name}</b><div class="muted small">${l.address || ""}</div>
-    <div class="mono small" style="margin:4px 0">${l.latitude.toFixed(5)}, ${l.longitude.toFixed(5)}</div>
-    ${cams.length ? html`<div class="small">${cams.map((c) => html`<div><a href="#/camera/${c.id}">${camCode(c.id)} · ${c.name}</a> <span class="badge outline">${sourceTag(c)}</span></div>`)}</div>`
-      : html`<div class="muted small">No cameras at this location.</div>`}
-    <div class="small" style="margin-top:4px">${incs.length ? `${incs.length} active incident(s) shown` : "No active incidents"}</div>
-    <a class="small" target="_blank" rel="noopener noreferrer" href="https://www.openstreetmap.org/?mlat=${l.latitude}&mlon=${l.longitude}#map=17/${l.latitude}/${l.longitude}">Open in OpenStreetMap ↗</a>
-  </div>`);
+function incidentTip(i) {
+  return String(html`<div class="map-pop"><b>${incId(i.id)} · ${label(i.incident_type)}</b>${i.is_demo ? " · demo" : ""}
+    <div>${label(i.severity)} · ${label(i.status).toLowerCase()} · ${relTime(i.last_detection_at)}</div>
+    ${isApprox(i) ? html`<div class="small" style="color:var(--medium)">Approximate position (location chosen at upload)</div>` : ""}
+    <div class="small muted">Click for details</div></div>`);
 }
 
-function incidentTip(i, approx) {
-  return String(html`<div class="map-pop"><b>${incId(i.id)} · ${label(i.incident_type)}</b>${i.is_demo ? " · demo" : ""}
-    <div>${i.severity} · ${i.status.replace(/_/g, " ").toLowerCase()} · risk ${i.risk_score === null ? "n/a" : Math.round(i.risk_score)}</div>
-    <div class="muted small">${i.camera_id ? `${camCode(i.camera_id)} · ${i.camera_name}` : i.source_label || "manual report"} · ${relTime(i.last_detection_at)}</div>
-    ${approx ? html`<div class="small" style="color:var(--medium)">Approximate position: location chosen at upload</div>` : ""}
-    <div class="small">Click to open the incident</div></div>`);
+async function fetchIncidents(query, maxPages = 5) {
+  const first = await api.incidents({ ...query, page: 1, page_size: 100 });
+  const items = [...first.items];
+  for (let p = 2; p <= Math.min(first.pages, maxPages); p += 1) items.push(...(await api.incidents({ ...query, page: p, page_size: 100 })).items);
+  return { items, total: first.total, truncated: first.pages > maxPages };
 }
 
 export async function render(root, { param }) {
   const isAdmin = session.hasRole("ADMIN");
+  const canOperate = session.hasRole("OPERATOR");
   const focusId = Number(param) || null;
-  const st = { map: null, layer: null, fitted: false, sig: null, tileErrors: 0, tileOk: 0, focused: false };
+  const st = {
+    map: null, incLayer: null, camLayer: null, locLayer: null, fitted: false, sig: null, tileErrors: 0, tileOk: 0,
+    view: focusId ? "active" : (localStorage.getItem(VIEW_KEY) || "active"),
+    showCams: localStorage.getItem(CAM_KEY) !== "off",
+    sel: focusId ? { kind: "incident", id: focusId } : null, centred: false,
+    data: { locations: [], cameras: [], incidents: [], total: 0, truncated: false },
+    evidence: new Map(),   // incident id -> object URL (or null when none stored)
+    panelSig: null,
+  };
 
-  mount(root, html`<section class="card"><div class="card-head"><div><h2>Incident map</h2>
-        <div class="muted small" id="map-sub">Active incidents at their camera's location · refreshes every 5 s</div></div><div class="spacer"></div>
+  mount(root, html`<section class="card map-card"><div class="card-head map-head"><div><h2>Incident map</h2>
+        <div class="muted small" id="map-sub">Loading…</div></div><div class="spacer"></div>
+        <div class="seg" role="group" aria-label="Map view" id="map-view">${VIEWS.map(([v, t]) => html`<button type="button" data-view="${v}" aria-pressed="${st.view === v}">${t}</button>`)}</div>
+        <label class="check"><input type="checkbox" id="map-cams" ${st.showCams ? "checked" : ""}> Cameras</label>
         ${hazardFilterControl()}</div>
-      <div class="map-legend">
-        ${FILTER_HAZARDS.map((h) => html`<span>${raw(hazardIcon(h, 14))} ${label(h)}</span>`)}
-        <span><i class="lg sev-CRITICAL"></i>Critical</span><span><i class="lg sev-HIGH"></i>High</span>
-        <span><i class="lg sev-MEDIUM"></i>Medium</span><span><i class="lg sev-LOW"></i>Low</span>
-        <span><i class="lg approx"></i>Approximate (upload)</span><span><i class="lg loc"></i>Location / cameras</span>
-      </div>
-      <div class="map-wrap"><div id="leaflet-map" class="leaflet-host" role="application" aria-label="Incident map"></div>
-        <div id="map-note" class="map-note" hidden></div></div></section>
-    <div class="grid cols-2">
-      <section class="card"><div class="card-head"><h2 id="list-title">Active incidents</h2></div><div class="card-body flush" id="inc-list"><div class="loading">Loading…</div></div></section>
-      <section class="card"><div class="card-head"><h2 id="loc-title">Locations</h2><div class="spacer"></div>
+      <div class="map-layout">
+        <div class="map-wrap"><div id="leaflet-map" class="leaflet-host" role="application" aria-label="Incident map"></div>
+          <div id="map-note" class="map-note" hidden></div>
+          <div class="map-legend-float" id="map-legend"></div></div>
+        <aside class="map-panel" id="map-panel" aria-live="polite"><div class="loading">Loading…</div></aside>
+      </div></section>
+    <section class="card"><div class="card-head"><h2 id="loc-title">Locations</h2><div class="spacer"></div>
         ${isAdmin ? html`<button class="btn primary sm" id="add-loc">Add location</button>` : ""}</div>
-        <div class="card-body flush table-wrap" id="loc-table"></div></section>
-    </div>`);
+      <div class="card-body flush table-wrap" id="loc-table"></div></section>`);
 
   // ------------------------------------------------------------ map
   try {
@@ -86,10 +108,13 @@ export async function render(root, { param }) {
       .on("tileerror", () => { st.tileErrors += 1; showTileNote(); })
       .on("tileload", () => { st.tileOk += 1; showTileNote(); })
       .addTo(st.map);
-    st.layer = L.layerGroup().addTo(st.map);
+    st.locLayer = L.layerGroup().addTo(st.map);
+    st.incLayer = L.layerGroup().addTo(st.map);
+    st.camLayer = L.layerGroup();
+    if (st.showCams) st.camLayer.addTo(st.map);
   } catch (err) {
     $("#map-note", root).hidden = false;
-    $("#map-note", root).textContent = `Map library unavailable (${err.message}); incidents are listed below.`;
+    $("#map-note", root).textContent = `Map library unavailable (${err.message}); details are listed beside the map.`;
   }
 
   function showTileNote() {
@@ -100,69 +125,262 @@ export async function render(root, { param }) {
     if (offline) note.textContent = "Street map tiles could not be loaded (no internet?). Markers are still placed by their stored coordinates.";
   }
 
-  function draw(locations, cameras, incidents) {
+  function renderLegend() {
+    const hot = st.view !== "active";
+    $("#map-legend", root).innerHTML = String(html`
+      ${hot ? html`<span><i class="lg hot"></i>Hotspot · size = incidents</span>`
+        : html`${FILTER_HAZARDS.map((h) => html`<span>${raw(hazardIcon(h, 13))} ${label(h)}</span>`)}<span><i class="lg approx"></i>Approximate</span>`}
+      <span><i class="lg sev-CRITICAL"></i>Critical</span><span><i class="lg sev-HIGH"></i>High</span>
+      <span><i class="lg sev-MEDIUM"></i>Medium</span><span><i class="lg sev-LOW"></i>Low</span>
+      ${st.showCams ? html`<span><i class="lg cam-monitoring"></i>Monitoring</span><span><i class="lg cam-online"></i>Online</span>
+        <span><i class="lg cam-offline"></i>Offline</span><span><i class="lg cam-unknown"></i>Not started</span>` : ""}`);
+  }
+
+  const located = () => st.data.locations.filter((l) => l.latitude !== null && l.longitude !== null);
+  const locOf = (id) => st.data.locations.find((l) => l.id === id);
+
+  // ------------------------------------------------------------ drawing
+  function select(sel, { centre = false } = {}) {
+    st.sel = sel;
+    st.panelSig = null;
+    draw();
+    renderPanel();
+    if (centre && st.map && sel) {
+      const ll = selLatLng(sel);
+      if (ll) st.map.setView(ll, Math.max(st.map.getZoom(), 14), { animate: false });
+    }
+  }
+  function selLatLng(sel) {
+    let loc = null;
+    if (sel.kind === "incident") loc = locOf((st.data.incidents.find((i) => i.id === sel.id) || {}).location_id);
+    if (sel.kind === "camera") loc = locOf((st.data.cameras.find((c) => c.id === sel.id) || {}).location_id);
+    if (sel.kind === "location") loc = locOf(sel.id);
+    return loc && loc.latitude !== null ? [loc.latitude, loc.longitude] : null;
+  }
+
+  function draw() {
     if (!st.map) return;
     const L = window.L;
-    st.layer.clearLayers();
-    const located = locations.filter((l) => l.latitude !== null && l.longitude !== null);
-    for (const l of located) {
+    st.locLayer.clearLayers();
+    st.incLayer.clearLayers();
+    st.camLayer.clearLayers();
+    const { cameras, incidents } = st.data;
+    const hot = st.view !== "active";
+    for (const l of located()) {
+      const at = [l.latitude, l.longitude];
+      L.marker(at, {
+        icon: L.divIcon({ className: "", iconSize: [12, 12], iconAnchor: [6, 6], html: `<div class="loc-pin" data-loc="${l.id}"></div>` }),
+        keyboard: false, title: l.name, zIndexOffset: -200,
+      }).bindTooltip(escapeHtml(l.name), { direction: "bottom", offset: [0, 8], className: "loc-label", permanent: true })
+        .on("click", () => select({ kind: "location", id: l.id }))
+        .addTo(st.locLayer);
+
+      // cameras on the left half of a ring around the location
       const cams = cameras.filter((c) => c.location_id === l.id);
-      const incs = incidents.filter((i) => i.location_id === l.id);
-      L.marker([l.latitude, l.longitude], {
-        icon: L.divIcon({ className: "", iconSize: [22, 22], iconAnchor: [11, 11],
-          html: `<div class="loc-pin" title="${escapeHtml(l.name)}">${cams.length}</div>` }),
-        keyboard: true, title: l.name, zIndexOffset: -100,
-      }).bindPopup(locationPopup(l, cams, incs)).bindTooltip(escapeHtml(l.name), { direction: "bottom", offset: [0, 10], className: "loc-label", permanent: true })
-        .addTo(st.layer);
-      // incidents sharing this location are spread on a small ring around it
-      incs.sort(bySeverityThenTime).forEach((i, k) => {
-        const n = incs.length;
-        const a = (2 * Math.PI * k) / n;  // first incident to the right of its location, others around it
+      cams.forEach((c, k) => {
+        const a = Math.PI / 2 + (Math.PI * (k + 1)) / (cams.length + 1);
         const dx = Math.cos(a) * SPREAD;
         const dy = Math.sin(a) * SPREAD;
-        const approx = !i.camera_id;
-        const m = L.marker([l.latitude, l.longitude], {
+        const [cls, text] = camState(c);
+        const selected = st.sel && st.sel.kind === "camera" && st.sel.id === c.id;
+        L.marker(at, {
+          icon: L.divIcon({ className: "", iconSize: [CAM, CAM], iconAnchor: [CAM / 2 - dx, CAM / 2 - dy],
+            html: `<div class="cam-pin cam-${cls}${selected ? " sel" : ""}" data-cam="${c.id}">${CAMERA_SVG}</div>` }),
+          keyboard: true, title: `${camCode(c.id)} ${c.name} · ${text}`, zIndexOffset: 50,
+        }).bindTooltip(escapeHtml(`${camCode(c.id)} · ${c.name} — ${text}`), { direction: "top", offset: [dx, dy - CAM / 2] })
+          .on("click", () => select({ kind: "camera", id: c.id }))
+          .addTo(st.camLayer);
+      });
+
+      const incs = incidents.filter((i) => i.location_id === l.id);
+      if (hot) {
+        if (!incs.length) continue;
+        const sev = worst(incs);
+        const r = 16 + 9 * Math.sqrt(incs.length);
+        const selected = st.sel && st.sel.kind === "location" && st.sel.id === l.id;
+        L.circleMarker(at, { radius: r, color: SEV_HEX[sev], weight: selected ? 3 : 1.5, fillColor: SEV_HEX[sev], fillOpacity: 0.28, className: "hotspot" })
+          .bindTooltip(escapeHtml(`${l.name}: ${incs.length} incident(s), worst ${label(sev).toLowerCase()}`), { direction: "top" })
+          .on("click", () => select({ kind: "location", id: l.id }))
+          .addTo(st.incLayer);
+        L.marker(at, {
+          icon: L.divIcon({ className: "", iconSize: [36, 18], iconAnchor: [18, 9], html: `<div class="hot-count" data-hot="${l.id}">${incs.length}</div>` }),
+          keyboard: true, title: `${l.name}: ${incs.length} incident(s)`, zIndexOffset: 200,
+        }).on("click", () => select({ kind: "location", id: l.id })).addTo(st.incLayer);
+        continue;
+      }
+      // active view: incidents on the right half of the ring, most severe first
+      incs.sort(bySeverityThenTime).forEach((i, k) => {
+        const a = incs.length === 1 ? 0 : -Math.PI / 2 + (Math.PI * k) / (incs.length - 1);
+        const dx = Math.cos(a) * SPREAD;
+        const dy = Math.sin(a) * SPREAD;
+        const selected = st.sel && st.sel.kind === "incident" && st.sel.id === i.id;
+        L.marker(at, {
           icon: L.divIcon({ className: "", iconSize: [PIN, PIN], iconAnchor: [PIN / 2 - dx, PIN / 2 - dy],
-            html: `<div class="inc-pin sev-${i.severity}${approx ? " approx" : ""}${i.id === focusId ? " focus" : ""}" data-inc="${i.id}">${hazardIcon(i.incident_type, 16)}<span class="inc-tag">${incId(i.id)}</span></div>` }),
-          keyboard: true, title: `${incId(i.id)} ${label(i.incident_type)} ${i.severity}`, riseOnHover: true,
-          zIndexOffset: 100 + ({ CRITICAL: 4, HIGH: 3, MEDIUM: 2, LOW: 1 }[i.severity] || 0) * 10,
-        }).bindTooltip(incidentTip(i, approx), { direction: "top", offset: [dx, dy - PIN / 2 - 15] })  // above the id tag
-          .on("click", () => { location.hash = `#/incident/${i.id}`; })
-          .on("keypress", (e) => { if (e.originalEvent.key === "Enter") location.hash = `#/incident/${i.id}`; })
-          .addTo(st.layer);
-        if (i.id === focusId && !st.focused) {
-          st.focused = true;
-          st.fitted = true;
-          st.map.setView([l.latitude, l.longitude], 15, { animate: false });
-          st.tipTimer = setTimeout(() => { if (st.map) m.openTooltip(); }, 300);
-        }
+            html: `<div class="inc-pin sev-${i.severity}${isApprox(i) ? " approx" : ""}${selected ? " focus" : ""}" data-inc="${i.id}">${hazardIcon(i.incident_type, 16)}<span class="inc-tag">${incId(i.id)}</span></div>` }),
+          keyboard: true, title: `${incId(i.id)} ${label(i.incident_type)} ${label(i.severity)}`, riseOnHover: true,
+          zIndexOffset: 100 + (SEV_RANK[i.severity] || 0) * 10,
+        }).bindTooltip(incidentTip(i), { direction: "top", offset: [dx, dy - PIN / 2 - 15] })
+          .on("click", () => select({ kind: "incident", id: i.id }))
+          .on("keypress", (e) => { if (e.originalEvent.key === "Enter") select({ kind: "incident", id: i.id }); })
+          .addTo(st.incLayer);
       });
     }
-    if (!st.fitted && located.length) {
+    if (st.sel && !st.centred) {
+      const ll = selLatLng(st.sel);
+      if (ll) { st.centred = true; st.fitted = true; st.map.setView(ll, 15, { animate: false }); }
+    }
+    if (!st.fitted && located().length) {
       st.fitted = true;
-      st.map.fitBounds(L.latLngBounds(located.map((l) => [l.latitude, l.longitude])), { padding: [60, 60], maxZoom: 15, animate: false });
+      st.map.fitBounds(L.latLngBounds(located().map((l) => [l.latitude, l.longitude])), { padding: [70, 70], maxZoom: 15, animate: false });
     }
   }
 
-  function renderList(locations, incidents, total) {
-    const hz = getHazardFilter();
-    const onMap = (i) => i.location_id && locations.some((l) => l.id === i.location_id && l.latitude !== null);
-    $("#list-title", root).innerHTML = String(html`Active incidents<span class="muted small" style="font-weight:400"> · ${incidents.length}${hz ? ` ${label(hz).toLowerCase()}` : ""}${total !== incidents.length ? ` of ${total}` : ""}</span>`);
-    $("#inc-list", root).innerHTML = String(incidents.length ? html`<ul class="map-list">${incidents.slice().sort(bySeverityThenTime).map((i) => html`<li>
-        <span class="inc-pin sm sev-${i.severity}${i.camera_id ? "" : " approx"}">${raw(hazardIcon(i.incident_type, 13))}</span>
-        <a href="#/incident/${i.id}">${incId(i.id)}</a><span>${label(i.incident_type)}</span>${severityBadge(i.severity)}${statusBadge(i.status)}
-        <span class="muted small">${i.location_name || "no location"}${i.location_name && !i.camera_id ? " (approximate)" : ""}</span>
-        ${onMap(i) ? html`<a class="small" href="#/map/${i.id}" data-focus="${i.id}">locate</a>` : html`<span class="muted small">not on map</span>`}</li>`)}</ul>`
-      : html`<div class="empty">${hz ? `No active ${label(hz).toLowerCase()} incidents.` : "No active incidents. Start a camera on Live Monitoring to run detection."}</div>`);
+  // ------------------------------------------------------------ side panel
+  async function evidence(i) {
+    if (st.evidence.has(i.id)) return st.evidence.get(i.id);
+    let url = null;
+    try { url = await api.evidenceUrl(i.id); } catch { url = null; }
+    st.evidence.set(i.id, url);
+    return url;
   }
 
-  function renderLocations(locations, cameras) {
+  function incidentRow(i) {
+    return html`<li><button type="button" class="pl-row" data-pick-inc="${i.id}">
+      <span class="inc-pin sm sev-${i.severity}${isApprox(i) ? " approx" : ""}">${raw(hazardIcon(i.incident_type, 13))}</span>
+      <span class="pl-main"><span><b>${incId(i.id)}</b> · ${label(i.incident_type)}</span><span class="muted small">${i.location_name || "no location"} · ${relTime(i.last_detection_at)}</span></span>
+      ${severityBadge(i.severity)}</button></li>`;
+  }
+
+  async function renderPanel() {
+    const panel = $("#map-panel", root);
+    if (!panel) return;
+    const { incidents, cameras } = st.data;
+    const hz = getHazardFilter();
+    const back = html`<button type="button" class="btn ghost sm" data-clear>← ${st.view === "active" ? "All active incidents" : "All hotspots"}</button>`;
+    const sel = st.sel;
+
+    if (sel && sel.kind === "incident") {
+      const i = incidents.find((x) => x.id === sel.id);
+      if (!i) { st.sel = null; return renderPanel(); }
+      const sig = JSON.stringify(["i", i.id, i.status, i.severity, i.last_detection_at, i.risk_score]);
+      if (sig === st.panelSig) return;
+      st.panelSig = sig;
+      const camLink = i.camera_id ? html`<a class="btn sm" href="#/camera/${i.camera_id}">Camera</a>` : "";
+      panel.innerHTML = String(html`${back}
+        <div class="pl-title">${raw(hazardIcon(i.incident_type, 18))}<h3>${incId(i.id)} · ${label(i.incident_type)}</h3></div>
+        <div class="btn-row">${severityBadge(i.severity)}${statusBadge(i.status)}${i.is_demo ? html`<span class="badge demo">Demo</span>` : ""}</div>
+        <div class="pl-evidence" id="pl-ev"><span class="muted small">Loading evidence…</span></div>
+        <dl class="kv pl-kv">
+          <dt>Risk score</dt><dd>${i.risk_score === null ? "n/a (manual report)" : html`<span class="sev-text-${i.severity}">${Math.round(i.risk_score)} / 100</span>`}</dd>
+          <dt>Confidence</dt><dd>${i.peak_confidence === null ? "—" : fmtPct(i.peak_confidence)}</dd>
+          <dt>Source</dt><dd>${sourceName(i)}</dd>
+          <dt>Location</dt><dd>${i.location_name || "—"}${isApprox(i) && i.location_name ? html`<div class="small" style="color:var(--medium)">approximate — chosen at upload</div>` : ""}</dd>
+          <dt>First detected</dt><dd title="${fmtTime(i.detection_timestamp)}">${relTime(i.detection_timestamp)}</dd>
+          <dt>Last seen</dt><dd title="${fmtTime(i.last_detection_at)}">${relTime(i.last_detection_at)}</dd>
+          <dt>Suggested</dt><dd>${i.recommended_department ? html`<b>${i.recommended_department}</b><div class="small muted">${i.recommended_action || ""}</div>` : "—"}</dd>
+        </dl>
+        <div class="btn-row pl-acts">
+          ${canOperate && i.status === "OPEN" ? html`<button class="btn primary sm" data-ack="${i.id}">Acknowledge</button>` : ""}
+          <a class="btn sm" href="#/incident/${i.id}" data-open-inc="${i.id}">Open incident</a>${camLink}</div>
+        <p class="muted small pl-note">Recommendations only — nothing is dispatched.</p>`);
+      const url = await evidence(i);
+      const ev = $("#pl-ev", panel);
+      if (ev && st.sel && st.sel.id === i.id) {
+        ev.innerHTML = url ? String(html`<img alt="Evidence frame for ${incId(i.id)}" src="${url}"><span class="ov bl">confirming frame</span>`)
+          : String(html`<span class="muted small">${i.source === "MANUAL" ? "Manual report — no camera frame." : "No evidence frame stored."}</span>`);
+        ev.classList.toggle("has-img", !!url);
+      }
+      return;
+    }
+
+    if (sel && sel.kind === "camera") {
+      const c = cameras.find((x) => x.id === sel.id);
+      if (!c) { st.sel = null; return renderPanel(); }
+      const [cls, text] = camState(c);
+      const loc = locOf(c.location_id);
+      const open = incidents.filter((i) => i.camera_id === c.id);
+      const sig = JSON.stringify(["c", c.id, c.status, c.monitoring_job_id, open.map((i) => [i.id, i.severity])]);
+      if (sig === st.panelSig) return;
+      st.panelSig = sig;
+      panel.innerHTML = String(html`${back}
+        <div class="pl-title"><span class="cam-pin cam-${cls}">${raw(CAMERA_SVG)}</span><h3>${camCode(c.id)} · ${c.name}</h3></div>
+        <div class="btn-row"><span class="badge ${cls === "monitoring" || cls === "online" ? "ok" : cls === "offline" ? "bad" : "outline"}">${text}</span>
+          <span class="badge outline">${sourceTag(c)}</span></div>
+        <dl class="kv pl-kv">
+          <dt>Location</dt><dd>${loc ? loc.name : "not assigned"}</dd>
+          <dt>Last heartbeat</dt><dd>${c.last_seen_at ? relTime(c.last_seen_at) : "never"}</dd>
+          <dt>${st.view === "active" ? "Active incidents" : "Incidents in period"}</dt><dd>${open.length}</dd>
+        </dl>
+        ${c.last_error ? html`<div class="banner danger small"><div>${c.last_error}</div></div>` : ""}
+        ${open.length ? html`<ul class="pl-list">${open.sort(bySeverityThenTime).map(incidentRow)}</ul>` : ""}
+        <div class="btn-row pl-acts">
+          ${canOperate ? (c.monitoring_job_id ? html`<button class="btn danger sm" data-stop="${c.monitoring_job_id}">Stop monitoring</button>`
+            : html`<button class="btn primary sm" data-start="${c.id}">Start monitoring</button>`) : ""}
+          <a class="btn sm" href="#/camera/${c.id}">Camera details</a></div>`);
+      return;
+    }
+
+    if (sel && sel.kind === "location") {
+      const l = locOf(sel.id);
+      if (!l) { st.sel = null; return renderPanel(); }
+      const incs = incidents.filter((i) => i.location_id === l.id).sort(bySeverityThenTime);
+      const cams = cameras.filter((c) => c.location_id === l.id);
+      const sig = JSON.stringify(["l", l.id, st.view, hz, incs.map((i) => [i.id, i.severity, i.status]), cams.map((c) => [c.id, c.status, c.monitoring_job_id])]);
+      if (sig === st.panelSig) return;
+      st.panelSig = sig;
+      const byHz = FILTER_HAZARDS.map((h) => [h, incs.filter((i) => i.incident_type === h).length]).filter(([, n]) => n);
+      const open = incs.filter((i) => ACTIVE.includes(i.status)).length;
+      panel.innerHTML = String(html`${back}
+        <div class="pl-title"><span class="loc-pin lg-inline"></span><h3>${l.name}</h3></div>
+        <div class="muted small">${l.address || ""}${l.latitude !== null ? html` · <span class="mono">${l.latitude.toFixed(4)}, ${l.longitude.toFixed(4)}</span>` : ""}</div>
+        <div class="pl-stats"><div><b>${incs.length}</b><span>${st.view === "active" ? "active" : `in ${st.view} days`}</span></div>
+          <div><b>${open}</b><span>still open</span></div>
+          ${byHz.map(([h, n]) => html`<div><b>${n}</b><span>${label(h).toLowerCase()}</span></div>`)}</div>
+        ${cams.length ? html`<div class="pl-sub">Cameras</div><ul class="pl-list">${cams.map((c) => {
+          const [cls, text] = camState(c);
+          return html`<li><button type="button" class="pl-row" data-pick-cam="${c.id}"><span class="cam-pin cam-${cls}">${raw(CAMERA_SVG)}</span>
+            <span class="pl-main"><span><b>${camCode(c.id)}</b> · ${c.name}</span><span class="muted small">${text}</span></span></button></li>`;
+        })}</ul>` : ""}
+        <div class="pl-sub">Incidents</div>
+        ${incs.length ? html`<ul class="pl-list">${incs.map(incidentRow)}</ul>` : html`<div class="empty small">None${hz ? ` (${label(hz).toLowerCase()})` : ""}.</div>`}
+        <div class="btn-row pl-acts"><a class="btn sm" target="_blank" rel="noopener noreferrer" href="https://www.openstreetmap.org/?mlat=${l.latitude}&mlon=${l.longitude}#map=17/${l.latitude}/${l.longitude}">OpenStreetMap ↗</a></div>`);
+      return;
+    }
+
+    // nothing selected: overview list for the current view
+    const notOnMap = incidents.filter((i) => !i.location_id || !located().some((l) => l.id === i.location_id)).length;
+    const sig = JSON.stringify(["o", st.view, hz, incidents.map((i) => [i.id, i.severity, i.status, i.location_id]), notOnMap]);
+    if (sig === st.panelSig) return;
+    st.panelSig = sig;
+    if (st.view === "active") {
+      panel.innerHTML = String(html`<div class="pl-sub first">Active incidents${hz ? ` · ${label(hz).toLowerCase()}` : ""}<span class="muted"> · ${incidents.length}</span></div>
+        ${incidents.length ? html`<ul class="pl-list">${incidents.slice().sort(bySeverityThenTime).map(incidentRow)}</ul>`
+          : html`<div class="empty">${hz ? `No active ${label(hz).toLowerCase()} incidents.` : "No active incidents. Start a camera on Live Monitoring to run detection."}</div>`}
+        ${notOnMap ? html`<p class="muted small pl-note">${notOnMap} incident(s) have no location and are not on the map.</p>` : ""}
+        <p class="muted small pl-note">Click a pin, camera or location for details.</p>`);
+    } else {
+      const spots = located().map((l) => ({ l, incs: incidents.filter((i) => i.location_id === l.id) }))
+        .filter((s) => s.incs.length).sort((a, b) => b.incs.length - a.incs.length || SEV_RANK[worst(b.incs)] - SEV_RANK[worst(a.incs)]);
+      panel.innerHTML = String(html`<div class="pl-sub first">Hotspots · last ${st.view} days${hz ? ` · ${label(hz).toLowerCase()}` : ""}<span class="muted"> · ${incidents.length} incident(s)</span></div>
+        ${spots.length ? html`<ul class="pl-list">${spots.map(({ l, incs }) => html`<li><button type="button" class="pl-row" data-pick-loc="${l.id}">
+            <span class="hot-dot" style="background:${raw(SEV_HEX[worst(incs)])}"></span>
+            <span class="pl-main"><b>${l.name}</b><span class="muted small">${incs.filter((i) => ACTIVE.includes(i.status)).length} open · worst ${label(worst(incs)).toLowerCase()}</span></span>
+            <span class="hot-n">${incs.length}</span></button></li>`)}</ul>`
+          : html`<div class="empty">No incidents in the last ${st.view} days${hz ? ` (${label(hz).toLowerCase()})` : ""}.</div>`}
+        ${notOnMap ? html`<p class="muted small pl-note">${notOnMap} incident(s) in this period have no location and are not shown.</p>` : ""}
+        ${st.data.truncated ? html`<p class="muted small pl-note">Only the latest 500 incidents are included.</p>` : ""}
+        <p class="muted small pl-note">Circle size = number of incidents (all statuses); colour = worst severity.</p>`);
+    }
+  }
+
+  function renderLocations() {
+    const { locations, cameras } = st.data;
     $("#loc-title", root).textContent = `Locations (${locations.length})`;
-    $("#loc-table", root).innerHTML = String(html`<table><thead><tr><th>Name</th><th>Cameras</th><th>Coordinates</th><th>Active</th></tr></thead><tbody>
+    $("#loc-table", root).innerHTML = String(html`<table><thead><tr><th>Name</th><th>Cameras</th><th>Coordinates</th><th>Active incidents</th></tr></thead><tbody>
       ${locations.length ? locations.map((l) => {
         const cams = cameras.filter((c) => c.location_id === l.id);
         return html`<tr><td><b>${l.name}</b><div class="muted small">${l.address || ""}</div></td>
-          <td class="small">${cams.length ? cams.map((c) => html`<div>${camCode(c.id)} · ${c.name} <span class="muted">(${sourceTag(c)})</span></div>`) : html`<span class="muted">none</span>`}</td>
+          <td class="small">${cams.length ? cams.map((c) => html`<div><a href="#/camera/${c.id}">${camCode(c.id)} · ${c.name}</a> <span class="muted">(${sourceTag(c)} · ${camState(c)[1].toLowerCase()})</span></div>`) : html`<span class="muted">none</span>`}</td>
           <td class="mono small">${l.latitude !== null ? `${l.latitude.toFixed(4)}, ${l.longitude.toFixed(4)}` : "—"}</td>
           <td>${l.active_incidents ? html`<span class="badge bad">${l.active_incidents}</span>` : html`<span class="muted">0</span>`}</td></tr>`;
       }) : html`<tr><td colspan="4" class="empty">No locations yet.</td></tr>`}</tbody></table>`);
@@ -171,23 +389,61 @@ export async function render(root, { param }) {
   // ------------------------------------------------------------ data loop
   async function refresh() {
     const hz = getHazardFilter();
-    const [locations, cameras, active] = await Promise.all([
-      api.locations(), api.cameras(), api.incidents({ active_only: true, page_size: 100 }),
-    ]);
-    const incidents = active.items.filter((i) => !hz || i.incident_type === hz);
-    const sig = JSON.stringify([hz, locations.map((l) => [l.id, l.latitude, l.longitude, l.name]),
-      cameras.map((c) => [c.id, c.location_id, c.name]),
-      incidents.map((i) => [i.id, i.severity, i.status, i.location_id, i.risk_score, i.last_detection_at])]);
-    if (sig === st.sig) return;
-    st.sig = sig;
-    draw(locations, cameras, incidents);
-    renderList(locations, incidents, active.items.length);
-    renderLocations(locations, cameras);
-    $("#map-sub", root).textContent = `${incidents.length} active incident(s)${hz ? ` · ${label(hz).toLowerCase()} only` : ""} · ${locations.length} location(s) · refreshes every 5 s`;
+    const query = st.view === "active" ? { active_only: true }
+      : { date_from: new Date(Date.now() - Number(st.view) * 86400000).toISOString() };
+    if (hz) query.hazard_type = hz;
+    const [locations, cameras, inc] = await Promise.all([api.locations(), api.cameras(), fetchIncidents(query)]);
+    st.data = { locations, cameras, incidents: inc.items, total: inc.total, truncated: inc.truncated };
+    const sig = JSON.stringify([st.view, hz, st.showCams, locations.map((l) => [l.id, l.latitude, l.longitude, l.name, l.active_incidents]),
+      cameras.map((c) => [c.id, c.location_id, c.name, c.status, c.monitoring_job_id]),
+      inc.items.map((i) => [i.id, i.severity, i.status, i.location_id, i.risk_score, i.last_detection_at])]);
+    if (sig !== st.sig) {
+      st.sig = sig;
+      draw();
+      renderLocations();
+      renderLegend();
+      const nCams = cameras.length;
+      const monitoring = cameras.filter((c) => c.monitoring_job_id).length;
+      $("#map-sub", root).textContent = (st.view === "active"
+        ? `${inc.items.length} active incident(s)` : `${inc.items.length} incident(s) in the last ${st.view} days`)
+        + `${hz ? ` · ${label(hz).toLowerCase()} only` : ""} · ${nCams} camera(s), ${monitoring} monitoring · ${locations.length} location(s) · refreshes every 5 s`;
+    }
+    await renderPanel();
   }
+  const reload = () => { st.sig = null; st.panelSig = null; return refresh().catch(errorToast); };
 
   root.addEventListener("click", async (e) => {
-    if (e.target.closest("#add-loc")) {
+    const t = e.target;
+    const v = t.closest("[data-view]");
+    if (v) {
+      st.view = v.dataset.view;
+      localStorage.setItem(VIEW_KEY, st.view);
+      root.querySelectorAll("[data-view]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.view === st.view)));
+      if (st.sel && st.sel.kind === "incident") st.sel = null;
+      return reload();
+    }
+    if (t.closest("[data-clear]")) return select(null);
+    const pi = t.closest("[data-pick-inc]");
+    if (pi) {
+      const id = Number(pi.dataset.pickInc);
+      if (st.view !== "active" && !st.data.incidents.some((i) => i.id === id && ACTIVE.includes(i.status))) { location.hash = `#/incident/${id}`; return; }
+      return select({ kind: "incident", id }, { centre: true });
+    }
+    const pc = t.closest("[data-pick-cam]");
+    if (pc) return select({ kind: "camera", id: Number(pc.dataset.pickCam) }, { centre: true });
+    const pl = t.closest("[data-pick-loc]");
+    if (pl) return select({ kind: "location", id: Number(pl.dataset.pickLoc) }, { centre: true });
+    const b = t.closest("[data-ack],[data-start],[data-stop]");
+    if (b) {
+      b.disabled = true;
+      try {
+        if (b.dataset.ack) { await api.updateIncident(Number(b.dataset.ack), { status: "ACKNOWLEDGED", acknowledge_alerts: true }); toast("Incident acknowledged", "success"); }
+        if (b.dataset.start) toast(`Monitoring started (job ${(await api.startDetection(Number(b.dataset.start))).id})`, "success");
+        if (b.dataset.stop) { await api.stopDetection(b.dataset.stop); toast("Stop requested", "info"); }
+      } catch (err) { errorToast(err); }
+      return reload();
+    }
+    if (t.closest("#add-loc")) {
       const d = await modalForm("Add location", html`
         <div class="field"><label>Name</label><input name="name" required maxlength="120"></div>
         <div class="field"><label>Address</label><input name="address" maxlength="255"></div>
@@ -199,17 +455,23 @@ export async function render(root, { param }) {
           latitude: d.latitude === "" ? null : Number(d.latitude), longitude: d.longitude === "" ? null : Number(d.longitude) });
         toast("Location created", "success");
         st.fitted = false;
-        st.sig = null;
-        await refresh();
+        reload();
       } catch (err) { errorToast(err); }
     }
   });
+  $("#map-cams", root).addEventListener("change", (e) => {
+    st.showCams = e.target.checked;
+    localStorage.setItem(CAM_KEY, st.showCams ? "on" : "off");
+    if (st.map) { if (st.showCams) st.camLayer.addTo(st.map); else st.camLayer.remove(); }
+    reload();
+  });
 
-  const unbindHz = bindHazardFilter(root, () => { st.sig = null; refresh().catch(errorToast); });
+  const unbindHz = bindHazardFilter(root, () => reload());
   await refresh();
-  const t = setInterval(() => refresh().catch(() => {}), 5000);
+  const timer = setInterval(() => refresh().catch(() => {}), 5000);
   return () => {
-    clearInterval(t); clearTimeout(st.tipTimer); unbindHz();
+    clearInterval(timer); unbindHz();
+    st.evidence.forEach((u) => { if (u) URL.revokeObjectURL(u); });
     // Leaflet 1.9 finishes a zoom animation in a timer that reads the map panes; removing the map
     // while a zoom is animating makes that timer fail ("_leaflet_pos" of undefined). The page is
     // already detached here, so let a running zoom finish (zoomend) and remove the map after it.

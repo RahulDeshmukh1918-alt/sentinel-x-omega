@@ -4,7 +4,7 @@
 import { api, session } from "../js/api.js";
 import { auditList, evidenceFor, handleLifecycleClick, lifecycleButtons } from "../js/actions.js";
 import {
-  $, FILTER_HAZARDS, bindHazardFilter, bySeverityThenTime, camCode, demoBadge, errorToast, fmtPct, getHazardFilter,
+  $, FILTER_HAZARDS, bindHazardFilter, bySeverityThenTime, camCode, demoBadge, sourceName, errorToast, fmtPct, getHazardFilter,
   hazardFilterControl, html, incId, label, modelBanner, mount, place, relTime, severityBadge, statusBadge, toast,
 } from "../js/dashboard.js";
 
@@ -83,7 +83,7 @@ export async function render(root, { refreshSummary }) {
     if (!cameras.length) return setHtml("feeds", "none", html`<div class="card"><div class="empty">No cameras configured. Add one on the Cameras page or run <span class="mono">python scripts/setup/seed_demo.py</span>.</div></div>`);
     setHtml("feeds", sig, html`${tiles.map(({ c, job, url, top, evidence }) => {
       const live = LIVE_JOB(job);
-      const tag = c.source_type === "FILE" ? "Sample clip · synthetic" : live ? "Live" : "Idle";
+      const tag = c.source_type === "FILE" ? "Demo clip" : live ? "Live" : "Idle";
       const offline = c.status === "OFFLINE" || c.status === "ERROR";
       return html`<div class="feed">
         <div class="feed-box ${top ? `sev-${top.severity}` : "clear"}">
@@ -94,13 +94,13 @@ export async function render(root, { refreshSummary }) {
           ${evidence ? html`<span class="ov bl">evidence frame · ${incId(top.id)}</span>`
             : job ? html`<span class="ov bl">${job.status === "RUNNING" ? "analysing" : job.status.toLowerCase()} · frame ${job.frames_read}${job.total_frames ? ` / ${job.total_frames}` : ""}</span>` : ""}
           ${job && job.is_demo ? (job.accident_classifier_used
-            ? html`<span class="ov br" title="Collision candidates confirmed by the team accident classifier">demo detector + classifier</span>`
-            : html`<span class="ov br" title="Collision motion heuristic only; the accident classifier is not used for this feed">demo detector</span>`) : ""}
+            ? html`<span class="ov br" title="Possible collisions are confirmed by the team accident classifier">demo detector + classifier</span>`
+            : html`<span class="ov br" title="Collision motion detector only; the accident classifier is not used for this feed">demo detector</span>`) : ""}
         </div></div>
         <div class="feed-meta">
           ${top ? html`<span class="what sev-text-${top.severity}">${label(top.incident_type)} · ${fmtPct(top.peak_confidence)}</span>
               <span class="when">${relTime(top.last_detection_at)}</span>${severityBadge(top.severity)}`
-            : html`<span class="what">No candidate</span><span class="when">${live ? "signal nominal" : offline ? "offline" : "idle"}</span>
+            : html`<span class="what">No detection</span><span class="when">${live ? "signal nominal" : offline ? "offline" : "idle"}</span>
               ${offline ? statusBadge(c.status) : html`<span class="badge clear">Clear</span>`}`}
           ${canOperate ? (c.monitoring_job_id
             ? html`<button class="btn danger sm" data-stop="${c.monitoring_job_id}">Stop</button>`
@@ -147,7 +147,7 @@ export async function render(root, { refreshSummary }) {
         <dt>Severity</dt><dd class="sev-text-${i.severity}">${i.severity}</dd>
         <dt>Risk score</dt><dd>${i.risk_score === null ? "n/a (manual)" : `${Math.round(i.risk_score)} / 100`}</dd>
         <dt>Confidence</dt><dd>${fmtPct(i.peak_confidence)}</dd>
-        <dt>Camera</dt><dd>${i.camera_id ? `${camCode(i.camera_id)} · ${i.camera_name}` : i.source_label || "—"}</dd>
+        <dt>Source</dt><dd>${sourceName(i)}</dd>
         <dt>Location</dt><dd>${i.location_name || "—"}</dd>
         <dt>Status</dt><dd>${statusBadge(i.status)}</dd>
         <dt>Suggested</dt><dd>${i.recommended_department || "—"}</dd>

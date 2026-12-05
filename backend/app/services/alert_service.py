@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from backend.app.core.enums import AlertStatus, AlertType, HazardType, IncidentStatus, Severity
 from backend.app.core.errors import conflict, not_found
+from backend.app.core.labels import incident_ref, label
 from backend.app.models import Alert, Incident
 from backend.app.models.base import utcnow
 from backend.app.services.audit_service import AuditAgent
@@ -26,7 +27,7 @@ class AlertAgent:
                       message=message, status=AlertStatus.UNACKNOWLEDGED)
         self.session.add(alert)
         self.session.flush()
-        self.audit.record("ALERT_CREATED", "alert_agent", f"{alert_type.value} alert for incident {incident.id}",
+        self.audit.record("ALERT_CREATED", "alert_agent", f"{label(alert_type)} alert for {incident_ref(incident.id)}",
                           entity_type="incident", entity_id=incident.id)
         return alert
 

@@ -74,12 +74,12 @@ export async function render(root) {
           <div class="feed-frame">${url ? html`<img alt="Latest frame analysed for ${c.name}" src="${url}">`
             : html`<div class="no-signal">${offline ? "NO SIGNAL" : "NO FRAME YET"}</div>`}
             <span class="ov bl">${offline ? "no signal" : live ? "signal nominal" : "idle"}</span>
-            <span class="ov br">${c.source_type}${c.source_type === "FILE" ? " · sample clip" : ""}</span></div>
+            <span class="ov br">${c.source_type === "FILE" ? "Demo clip" : c.source_type === "WEBCAM" ? "Webcam" : "RTSP stream"}</span></div>
         </div>
         <div class="body">
           <div class="btn-row" style="justify-content:space-between"><div><a href="#/camera/${c.id}"><b>${camCode(c.id)}</b> <span class="dim">${c.name}</span></a></div>${statusBadge(c.status)}</div>
           <dl class="rows">
-            <dt>Source</dt><dd class="mono" title="${c.source_display}">${c.source_type} · ${c.source_display.length > 28 ? c.source_display.slice(0, 27) + "…" : c.source_display}</dd>
+            <dt>Source</dt><dd title="${c.source_display}">${c.source_type === "FILE" ? "Demo clip" : c.source_type === "WEBCAM" ? "Webcam" : "RTSP stream"}<div class="mono small muted">${c.source_display.length > 30 ? c.source_display.slice(0, 29) + "…" : c.source_display}</div></dd>
             <dt>Last heartbeat</dt><dd title="${fmtTime(c.last_seen_at)}">${c.last_seen_at ? relTime(c.last_seen_at) : "never"}</dd>
             <dt>Monitoring</dt><dd>${live ? html`<span class="mono">job ${job.id}</span>` : job ? `last job ${job.status.toLowerCase()}` : "idle"}</dd>
             <dt>Frames analysed</dt><dd class="mono">${job ? job.frames_processed : "—"}</dd>

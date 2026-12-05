@@ -7,7 +7,7 @@ import {
   severityBadge, statusBadge, toast,
 } from "../js/dashboard.js";
 
-const SOURCE_KIND = { FILE: "Prerecorded demo clip", WEBCAM: "Webcam", RTSP: "RTSP stream" };
+const SOURCE_KIND = { FILE: "Demo clip (prerecorded)", WEBCAM: "Webcam", RTSP: "RTSP stream" };
 
 function rate(job) {
   if (!job || !job.started_at || !job.frames_processed) return "—";
@@ -19,8 +19,8 @@ function detectorText(job, model) {
   if (!job) return "—";
   if (!job.is_demo) return model.model_name || "trained model";
   return job.accident_classifier_used
-    ? "Demo heuristics; collisions confirmed by the team accident classifier"
-    : "Demo heuristics (fire colour + collision motion), no classifier";
+    ? "Demo detectors; collisions confirmed by the team accident classifier"
+    : "Demo detectors (fire colour, collision motion), no classifier";
 }
 
 export async function render(root, { param }) {
@@ -69,7 +69,7 @@ export async function render(root, { param }) {
     const feed = $("#cam-feed", root);
     feed.className = `feed-box ${top ? `sev-${top.severity}` : "clear"}`;
     feed.innerHTML = String(html`<div class="feed-head"><span>${loc ? loc.name : "no location"}</span>
-        <span class="tag ${live && cam.source_type !== "FILE" ? "live" : ""}">${live ? (cam.source_type === "FILE" ? "DEMO CLIP" : "LIVE") : cam.status}</span></div>
+        <span class="tag ${live && cam.source_type !== "FILE" ? "live" : ""}">${cam.source_type === "FILE" ? "Demo clip" : live ? "Live" : label(cam.status)}</span></div>
       <div class="feed-frame">${url ? html`<img alt="Latest frame analysed for ${cam.name}" src="${url}">`
         : html`<div class="no-signal">${live ? "WAITING FOR FIRST FRAME" : "NOT MONITORED"}<span class="muted small" style="letter-spacing:0">${cam.last_error || "Start monitoring to analyse this source"}</span></div>`}
         ${job ? html`<span class="ov bl">${live ? "analysing" : job.status.toLowerCase()} · frame ${job.frames_read}${job.total_frames ? ` / ${job.total_frames}` : ""}</span>` : ""}

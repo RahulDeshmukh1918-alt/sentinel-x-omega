@@ -26,7 +26,7 @@ def test_dismiss_records_reason_and_acknowledges_alerts(client, auth_headers):
     assert body["status"] == "FALSE_ALARM"
     assert all(a["status"] == "ACKNOWLEDGED" and a["acknowledged_by"] for a in body["alerts"])
     update = next(h for h in body["history"] if h["action"] == "INCIDENT_UPDATED")
-    assert "OPEN -> FALSE_ALARM" in update["message"] and "reason: reflection on a shop sign" in update["message"]
+    assert "Open → False alarm" in update["message"] and "reason: reflection on a shop sign" in update["message"]
     assert any(h["action"] == "ALERT_ACKNOWLEDGED" for h in body["history"])
 
     summary = client.get(f"{API}/dashboard/summary", headers=op).json()

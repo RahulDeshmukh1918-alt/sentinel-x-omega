@@ -10,6 +10,7 @@ from backend.app.api.deps import Pagination, get_app_settings, get_current_user,
 from backend.app.core.config import Settings
 from backend.app.core.errors import AppError
 from backend.app.core.enums import AlertType, HazardType, IncidentStatus, Severity, UserRole
+from backend.app.core.labels import label
 from backend.app.database.connection import get_db
 from backend.app.models import SystemLog, User
 from backend.app.schemas.common import Page
@@ -67,7 +68,8 @@ def report_incident(body: IncidentCreate, db: Session = Depends(get_db),
                               camera_id=body.camera_id, location_id=body.location_id, user_id=user.id)
     persist_recommendations(db, inc, ResponseRecommendationAgent().recommend(inc.incident_type, inc.severity))
     AlertAgent(db).create_for_incident(inc, AlertType.MANUAL_REPORT,
-                                       f"Manual {inc.severity.value} {inc.incident_type.value} report by {user.name}")
+                                       f"{label(inc.severity)} {label(inc.incident_type).lower()} reported manually "
+                                       f"by {user.name}")
     db.commit()
     return _detail(db, agent, inc.id)
 
