@@ -31,4 +31,5 @@ def audit_logs(module: str | None = None, status: LogStatus | None = None, pagin
     total = db.scalar(select(func.count()).select_from(q.subquery())) or 0
     rows = db.scalars(q.order_by(SystemLog.timestamp.desc(), SystemLog.id.desc())
                       .offset(pagination.offset).limit(pagination.page_size))
-    return Page[AuditEntryOut].build([AuditEntryOut.model_validate(r) for r in rows], total, pagination.page, pagination.page_size)
+    items = [AuditEntryOut.model_validate(r) for r in rows]
+    return Page[AuditEntryOut].build(items, total, pagination.page, pagination.page_size)
