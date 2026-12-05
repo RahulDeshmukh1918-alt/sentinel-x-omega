@@ -2,20 +2,23 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from backend.app.api.deps import Pagination, get_current_user, require_role
+from backend.app.api.deps import Pagination, get_app_settings, get_current_user, require_role
+from backend.app.core.config import Settings
+from backend.app.core.errors import AppError
 from backend.app.core.enums import AlertType, HazardType, IncidentStatus, Severity, UserRole
 from backend.app.database.connection import get_db
 from backend.app.models import SystemLog, User
 from backend.app.schemas.common import Page
 from backend.app.schemas.incident import (
     AlertOut, AuditEntryOut, DetectionOut, IncidentCreate, IncidentDetail, IncidentOut, IncidentUpdate,
-    ResponseActionOut,
+    ResponseActionOut, ResponseDecisionIn,
 )
 from backend.app.services.alert_service import AlertAgent
+from backend.app.services.detection_service import evidence_file
 from backend.app.services.incident_service import IncidentFilters, IncidentManagementAgent
 from backend.app.services.incident_workflow import persist_recommendations
 from backend.app.services.response_service import ResponseRecommendationAgent
@@ -79,6 +82,32 @@ def update_incident(incident_id: int, body: IncidentUpdate, db: Session = Depend
                     user: User = Depends(require_role(UserRole.OPERATOR))):
     agent = IncidentManagementAgent(db)
     agent.update(incident_id, user_id=user.id, status=body.status, severity=body.severity,
-                 description=body.description)
+                 description=body.description, note=body.note, acknowledge_alerts=body.acknowledge_alerts)
     db.expire_all()
     return _detail(db, agent, incident_id)
+
+
+@router.patch("/{incident_id}/response-actions/{action_id}", response_model=IncidentDetail,
+              summary="Record an operator decision on a response recommendation")
+def decide_response(incident_id: int, action_id: int, body: ResponseDecisionIn, db: Session = Depends(get_db),
+                    user: User = Depends(require_role(UserRole.OPERATOR))):
+    """ACCEPTED / COMPLETED / DISMISSED change the recommendation's status; ESCALATED marks it for a
+    second human review. Every decision is written to the audit trail. Advisory only: no emergency
+    service is contacted and ``dispatch_status`` stays ``NOT_DISPATCHED``."""
+    agent = IncidentManagementAgent(db)
+    agent.decide_response(incident_id, action_id, user_id=user.id, decision=body.decision.value, note=body.note)
+    db.expire_all()
+    return _detail(db, agent, incident_id)
+
+
+@router.get("/{incident_id}/evidence", responses={200: {"content": {"image/jpeg": {}}}},
+            summary="Annotated frame on which the incident was confirmed")
+def incident_evidence(incident_id: int, db: Session = Depends(get_db), settings: Settings = Depends(get_app_settings),
+                      _: User = Depends(get_current_user)):
+    """The frame the pipeline was analysing when it confirmed the incident, with detection boxes drawn.
+    Manual reports and incidents created before evidence capture have none (404 EVIDENCE_NOT_AVAILABLE)."""
+    IncidentManagementAgent(db).get(incident_id)
+    path = evidence_file(settings, incident_id)
+    if not path.is_file():
+        raise AppError(404, "EVIDENCE_NOT_AVAILABLE", f"no evidence frame stored for incident {incident_id}")
+    return Response(content=path.read_bytes(), media_type="image/jpeg", headers={"Cache-Control": "no-store"})

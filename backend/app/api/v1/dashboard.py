@@ -38,6 +38,14 @@ def summary(days: int = Query(14, ge=1, le=90), db: Session = Depends(get_db),
     avg_risk = dict(db.execute(select(Incident.incident_type, func.avg(Incident.risk_score))
                                .group_by(Incident.incident_type)).all())
 
+    avg_conf = db.scalar(select(func.avg(Incident.peak_confidence)).where(
+        Incident.source != IncidentSource.MANUAL, Incident.peak_confidence.is_not(None)))
+    unack = db.scalar(select(func.count(Alert.id)).where(Alert.status == AlertStatus.UNACKNOWLEDGED)) or 0
+    acked = dict(db.execute(select(Incident.status == IncidentStatus.FALSE_ALARM, func.count(Alert.id))
+                            .join(Incident, Alert.incident_id == Incident.id)
+                            .where(Alert.status == AlertStatus.ACKNOWLEDGED)
+                            .group_by(Incident.status == IncidentStatus.FALSE_ALARM)).all())
+
     start = (now - timedelta(days=days - 1)).replace(hour=0, minute=0, second=0, microsecond=0)
     stamps = db.scalars(select(Incident.detection_timestamp).where(Incident.detection_timestamp >= start))
     per_day = Counter(as_utc(ts).date().isoformat() for ts in stamps)
@@ -50,8 +58,7 @@ def summary(days: int = Query(14, ge=1, le=90), db: Session = Depends(get_db),
         critical_incidents=_count(db, active, Incident.severity == Severity.CRITICAL),
         online_cameras=db.scalar(select(func.count(Camera.id)).where(Camera.status == CameraStatus.ONLINE)) or 0,
         total_cameras=db.scalar(select(func.count(Camera.id))) or 0,
-        unacknowledged_alerts=db.scalar(select(func.count(Alert.id))
-                                        .where(Alert.status == AlertStatus.UNACKNOWLEDGED)) or 0,
+        unacknowledged_alerts=unack,
         resolved_incidents=_count(db, Incident.status == IncidentStatus.RESOLVED),
         total_incidents=_count(db),
         demo_incidents=_count(db, Incident.source == IncidentSource.DEMO_HEURISTIC),
@@ -61,6 +68,8 @@ def summary(days: int = Query(14, ge=1, le=90), db: Session = Depends(get_db),
         daily=daily,
         average_risk_by_hazard={h.value: (round(avg_risk[h], 1) if avg_risk.get(h) is not None else None)
                                 for h in HazardType},
+        average_peak_confidence=round(avg_conf, 3) if avg_conf is not None else None,
+        alert_states={"active": unack, "acknowledged": acked.get(False, 0), "dismissed": acked.get(True, 0)},
         model=model_status_summary(jobs.provider),
         active_jobs=sum(1 for j in jobs.list() if j.is_active),
     )

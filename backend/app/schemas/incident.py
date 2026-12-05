@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from enum import Enum
+
 from pydantic import BaseModel, Field, model_validator
 
 from backend.app.core.enums import (
@@ -20,6 +22,20 @@ class ResponseActionOut(ORMModel):
     created_at: UTCDateTime
 
 
+class ResponseDecision(str, Enum):
+    """Operator decision on a recommendation. ESCALATED requests a second human review
+    and leaves the recommendation's status unchanged. Nothing is ever dispatched."""
+    ACCEPTED = "ACCEPTED"
+    COMPLETED = "COMPLETED"
+    DISMISSED = "DISMISSED"
+    ESCALATED = "ESCALATED"
+
+
+class ResponseDecisionIn(BaseModel):
+    decision: ResponseDecision
+    note: str | None = Field(default=None, max_length=500)
+
+
 class AlertOut(ORMModel):
     id: int
     incident_id: int
@@ -31,6 +47,11 @@ class AlertOut(ORMModel):
     created_at: UTCDateTime
     acknowledged_at: UTCDateTime | None
     acknowledged_by: int | None
+    # context of the parent incident (read from the incident row at request time)
+    incident_status: IncidentStatus | None = None
+    incident_type: HazardType | None = None
+    camera_name: str | None = None
+    location_name: str | None = None
 
 
 class DetectionOut(ORMModel):
@@ -50,10 +71,13 @@ class DetectionOut(ORMModel):
 class AuditEntryOut(ORMModel):
     id: int
     user_id: int | None
+    user_name: str | None = None  # None = system (pipeline / background job)
     action: str
     module: str
     status: LogStatus
     message: str
+    entity_type: str | None = None
+    entity_id: int | None = None
     timestamp: UTCDateTime
 
 
@@ -70,6 +94,10 @@ class IncidentUpdate(BaseModel):
     status: IncidentStatus | None = None
     severity: Severity | None = None
     description: str | None = Field(default=None, max_length=2000)
+    # operator's reason for the change (e.g. why it was dismissed); stored in the audit trail only
+    note: str | None = Field(default=None, max_length=500)
+    # also acknowledge this incident's unacknowledged alerts in the same transaction
+    acknowledge_alerts: bool = False
 
     @model_validator(mode="after")
     def _at_least_one(self) -> "IncidentUpdate":

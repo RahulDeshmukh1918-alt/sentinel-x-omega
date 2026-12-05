@@ -27,5 +27,9 @@ class DashboardSummary(BaseModel):
     by_status: dict[str, int]
     daily: list[DailyCount]
     average_risk_by_hazard: dict[str, float | None]
+    # mean peak confidence of detector-produced incidents (None when there are none); not a model accuracy figure
+    average_peak_confidence: float | None = None
+    # alert lifecycle: active = unacknowledged; dismissed = acknowledged and parent incident marked FALSE_ALARM
+    alert_states: dict[str, int] = {}
     model: dict[str, Any]
     active_jobs: int

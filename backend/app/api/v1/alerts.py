@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from backend.app.api.deps import Pagination, get_current_user, require_role
-from backend.app.core.enums import AlertStatus, Severity, UserRole
+from backend.app.core.enums import AlertStatus, IncidentStatus, Severity, UserRole
 from backend.app.database.connection import get_db
 from backend.app.models import User
 from backend.app.schemas.common import Page
@@ -16,10 +16,13 @@ router = APIRouter(prefix="/alerts", tags=["alerts"])
 
 @router.get("", response_model=Page[AlertOut])
 def list_alerts(status: AlertStatus | None = None, severity: Severity | None = None,
-                incident_id: int | None = Query(None, gt=0), pagination: Pagination = Depends(),
+                incident_id: int | None = Query(None, gt=0),
+                incident_status: IncidentStatus | None = Query(None, description="status of the parent incident"),
+                pagination: Pagination = Depends(),
                 db: Session = Depends(get_db), _: User = Depends(get_current_user)):
     rows, total = AlertAgent(db).list(status=status, severity=severity, incident_id=incident_id,
-                                      offset=pagination.offset, limit=pagination.page_size)
+                                      incident_status=incident_status, offset=pagination.offset,
+                                      limit=pagination.page_size)
     return Page[AlertOut].build([AlertOut.model_validate(a) for a in rows], total, pagination.page, pagination.page_size)
 
 

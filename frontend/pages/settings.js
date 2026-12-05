@@ -1,5 +1,5 @@
 import { api, apiBase, session, setApiBase } from "../js/api.js";
-import { $, errorToast, fmtTime, html, mount, toast } from "../js/dashboard.js";
+import { $, html, mount, toast } from "../js/dashboard.js";
 
 export async function render(root) {
   const user = session.user;
@@ -29,9 +29,7 @@ export async function render(root) {
         ${bands.map(([k, [a, b]]) => html`<dt>${k}</dt><dd class="mono">${a} – ${b}</dd>`)}</dl>
       <dl class="kv">${thr.map(([k, v]) => html`<dt>${k}</dt><dd class="mono">conf ≥ ${v} · factor ${cfg.hazard_severity_factors[k]}</dd>`)}</dl>
     </div><div class="card-body" style="border-top:1px solid var(--border)"><p class="muted" style="margin:0;font-size:12px">Weights, severity factors and bands are prototype design parameters. The risk score has not been experimentally validated.</p></div></section>
-  ${canAudit ? html`<section class="card"><div class="card-head"><h2>Audit log</h2></div><div class="card-body flush table-wrap"><table>
-    <thead><tr><th>Time</th><th>Module</th><th>Action</th><th>Status</th><th>Message</th></tr></thead><tbody id="logs"></tbody></table></div>
-    <div class="pager" id="log-pager"></div></section>` : ""}`);
+  ${canAudit ? html`<div class="banner info"><div><strong>Audit trail</strong>The full audit log has its own page: <a href="#/logs">System Logs</a>.</div></div>` : ""}`);
 
   $("#api-form", root).addEventListener("submit", (e) => {
     e.preventDefault();
@@ -39,20 +37,4 @@ export async function render(root) {
     setApiBase(v || null);
     toast(v ? `API base set to ${v}` : "API base reset", "success");
   });
-
-  if (!canAudit) return;
-  let page = 1;
-  async function loadLogs() {
-    const res = await api.logs({ page, page_size: 20 });
-    $("#logs", root).innerHTML = String(html`${res.items.map((l) => html`<tr><td class="mono" style="white-space:nowrap">${fmtTime(l.timestamp)}</td>
-      <td class="mono">${l.module}</td><td>${l.action.replace(/_/g, " ")}</td><td><span class="badge ${l.status === "FAILURE" ? "bad" : l.status === "WARNING" ? "warn" : "outline"}">${l.status}</span></td>
-      <td class="dim">${l.message}</td></tr>`)}`);
-    $("#log-pager", root).innerHTML = String(html`<span class="muted">${res.total} entries · page ${res.page} of ${res.pages}</span>
-      <button class="btn sm" data-p="${page - 1}" ${page <= 1 ? "disabled" : ""}>Previous</button><button class="btn sm" data-p="${page + 1}" ${page >= res.pages ? "disabled" : ""}>Next</button>`);
-  }
-  $("#log-pager", root).addEventListener("click", (e) => {
-    const b = e.target.closest("[data-p]");
-    if (b && !b.disabled) { page = Number(b.dataset.p); loadLogs().catch(errorToast); }
-  });
-  await loadLogs();
 }

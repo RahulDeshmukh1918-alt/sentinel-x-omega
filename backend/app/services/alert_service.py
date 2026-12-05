@@ -6,9 +6,9 @@ emergency-dispatch integration in this prototype.
 from __future__ import annotations
 
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
-from backend.app.core.enums import AlertStatus, AlertType, Severity
+from backend.app.core.enums import AlertStatus, AlertType, IncidentStatus, Severity
 from backend.app.core.errors import conflict, not_found
 from backend.app.models import Alert, Incident
 from backend.app.models.base import utcnow
@@ -46,8 +46,11 @@ class AlertAgent:
         return alert
 
     def list(self, *, status: AlertStatus | None = None, severity: Severity | None = None,
-             incident_id: int | None = None, offset: int = 0, limit: int = 50) -> tuple[list[Alert], int]:
+             incident_id: int | None = None, incident_status: IncidentStatus | None = None,
+             offset: int = 0, limit: int = 50) -> tuple[list[Alert], int]:
         q = select(Alert)
+        if incident_status is not None:
+            q = q.join(Incident, Alert.incident_id == Incident.id).where(Incident.status == incident_status)
         if status is not None:
             q = q.where(Alert.status == status)
         if severity is not None:
@@ -55,5 +58,21 @@ class AlertAgent:
         if incident_id is not None:
             q = q.where(Alert.incident_id == incident_id)
         total = self.session.scalar(select(func.count()).select_from(q.subquery())) or 0
-        rows = self.session.scalars(q.order_by(Alert.created_at.desc(), Alert.id.desc()).offset(offset).limit(limit))
+        rows = self.session.scalars(
+            q.options(selectinload(Alert.incident).selectinload(Incident.camera),
+                      selectinload(Alert.incident).selectinload(Incident.location))
+            .order_by(Alert.created_at.desc(), Alert.id.desc()).offset(offset).limit(limit))
         return list(rows), total
+
+    def acknowledge_open_for_incident(self, incident_id: int, user_id: int, reason: str) -> int:
+        """Acknowledge every unacknowledged alert of one incident (caller commits). Returns the count."""
+        alerts = self.session.scalars(select(Alert).where(Alert.incident_id == incident_id,
+                                                          Alert.status == AlertStatus.UNACKNOWLEDGED))
+        now = utcnow()
+        count = 0
+        for alert in alerts:
+            alert.status, alert.acknowledged_at, alert.acknowledged_by = AlertStatus.ACKNOWLEDGED, now, user_id
+            self.audit.record("ALERT_ACKNOWLEDGED", "alert_agent", f"alert {alert.id} acknowledged ({reason})",
+                              user_id=user_id, entity_type="incident", entity_id=incident_id)
+            count += 1
+        return count

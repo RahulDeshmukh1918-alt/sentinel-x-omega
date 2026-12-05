@@ -33,6 +33,7 @@ env/
 # Video data and uploads (private footage must never be committed)
 data/uploads/*
 !data/uploads/.gitkeep
+data/evidence/
 data/sample_videos/*
 !data/sample_videos/.gitkeep
 data/test_data/*

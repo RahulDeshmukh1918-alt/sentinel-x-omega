@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 import uuid
 from collections import deque
 from dataclasses import dataclass, field
@@ -74,6 +75,7 @@ class DetectionJob:
     incident_ids: list[int] = field(default_factory=list)
     recent_detections: deque = field(default_factory=lambda: deque(maxlen=20))
     delete_source_after: bool = False
+    evidence_saved: set = field(default_factory=set, repr=False)
     stop_event: threading.Event = field(default_factory=threading.Event, repr=False)
     snapshot_jpeg: bytes | None = field(default=None, repr=False)
     thread: threading.Thread | None = field(default=None, repr=False)
@@ -177,6 +179,9 @@ class DetectionJobManager:
         sink = DatabaseIncidentSink(session_factory, s.incident_dedup_window_seconds)
         ctx = SourceContext(camera_id=job.camera_id, source_label=job.source_label, job_id=job.id)
 
+        pace = s.file_playback_realtime and job.source_type == SourceType.FILE
+        clock = {"t0": None}
+
         def on_progress(stats: PipelineStats, kept, frame_index: int, time_s: float) -> None:
             job.frames_processed, job.frames_read, job.video_time_s = stats.frames_processed, stats.frames_read, time_s
             job.incident_ids = list(stats.incident_ids)
@@ -186,11 +191,23 @@ class DetectionJobManager:
                     "bbox": [round(v, 1) for v in d.bbox], "frame": frame_index, "video_time_s": time_s,
                     "detected_at": datetime.now(timezone.utc).isoformat(), "is_demo": d.is_demo,
                 })
+            if pace:  # play the file at its own frame rate (stop requests still interrupt immediately)
+                if clock["t0"] is None:
+                    clock["t0"] = time.monotonic() - time_s
+                delay = clock["t0"] + time_s - time.monotonic()
+                if delay > 0:
+                    job.stop_event.wait(delay)
 
         def on_snapshot(image) -> None:
             ok, buf = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, 70])
             if ok:
                 job.snapshot_jpeg = buf.tobytes()
+                # on_progress has just recorded any incident confirmed on this frame, and a frame with
+                # detections always produces a snapshot, so this is the confirming (annotated) frame.
+                for incident_id in job.incident_ids:
+                    if incident_id not in job.evidence_saved:
+                        job.evidence_saved.add(incident_id)
+                        save_evidence(s, incident_id, job.snapshot_jpeg)
 
         source = VideoSource(job.source_type, job.source_uri)
         try:
@@ -248,6 +265,21 @@ class DetectionJobManager:
                 session.commit()
         except Exception:
             logger.exception("could not write audit log")
+
+
+def evidence_file(settings: Settings, incident_id: int) -> Path:
+    return settings.evidence_path / f"incident_{int(incident_id)}.jpg"
+
+
+def save_evidence(settings: Settings, incident_id: int, jpeg: bytes) -> None:
+    """Store the first annotated frame of an incident. Never overwrites (merged events keep the original)."""
+    try:
+        path = evidence_file(settings, incident_id)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if not path.exists():
+            path.write_bytes(jpeg)
+    except OSError:
+        logger.exception("could not store evidence frame for incident %s", incident_id)
 
 
 def model_status_summary(provider: DetectorProvider) -> dict:

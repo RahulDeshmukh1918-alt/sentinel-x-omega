@@ -101,6 +101,8 @@ export const api = {
   incident: (id) => request("GET", `/incidents/${id}`),
   reportIncident: (data) => request("POST", "/incidents", { body: data }),
   updateIncident: (id, data) => request("PATCH", `/incidents/${id}`, { body: data }),
+  decideResponse: (incidentId, actionId, decision, note) =>
+    request("PATCH", `/incidents/${incidentId}/response-actions/${actionId}`, { body: { decision, note: note || null } }),
 
   alerts: (query) => request("GET", "/alerts", { query }),
   acknowledge: (id) => request("PATCH", `/alerts/${id}/acknowledge`),
@@ -114,6 +116,10 @@ export const api = {
     fd.append("file", file);
     if (cameraId) fd.append("camera_id", cameraId);
     return request("POST", "/detection/analyze", { form: fd });
+  },
+  evidenceUrl: async (incidentId) => {
+    const res = await request("GET", `/incidents/${incidentId}/evidence`, { raw: true });
+    return URL.createObjectURL(await res.blob());
   },
   snapshotUrl: async (jobId) => {
     const res = await request("GET", `/detection/jobs/${jobId}/snapshot`, { raw: true });

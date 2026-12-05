@@ -120,6 +120,11 @@ class Settings(BaseModel):
     keep_uploaded_videos: bool = False  # uploaded footage is deleted after analysis by default
     max_concurrent_jobs: int = Field(default=2, ge=1, le=16)
     snapshot_every_n_processed: int = Field(default=3, ge=1)
+    # Pace FILE sources at their recorded frame rate so a dashboard demo plays like a live feed.
+    # Off by default (tests and the CLI analyse files as fast as possible).
+    file_playback_realtime: bool = False
+    # Annotated frame that confirmed each incident (one JPEG per incident; local only, git-ignored).
+    evidence_dir: str = "data/evidence"
 
     # ------------------------------------------------------------------
     @field_validator("model_class_map")
@@ -182,6 +187,10 @@ class Settings(BaseModel):
     @property
     def sample_video_path(self) -> Path:
         return self.resolve_path(self.sample_video_dir)
+
+    @property
+    def evidence_path(self) -> Path:
+        return self.resolve_path(self.evidence_dir)
 
     @property
     def weights_path(self) -> Path:
