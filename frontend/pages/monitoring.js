@@ -93,7 +93,9 @@ export async function render(root, { refreshSummary }) {
             : html`<div class="no-signal">${offline ? "NO SIGNAL" : "NOT MONITORED"}<span class="muted small" style="letter-spacing:0">${c.last_error || "Start monitoring to analyse this source"}</span></div>`}
           ${evidence ? html`<span class="ov bl">evidence frame · ${incId(top.id)}</span>`
             : job ? html`<span class="ov bl">${job.status === "RUNNING" ? "analysing" : job.status.toLowerCase()} · frame ${job.frames_read}${job.total_frames ? ` / ${job.total_frames}` : ""}</span>` : ""}
-          ${job && job.is_demo ? html`<span class="ov br">demo detector</span>` : ""}
+          ${job && job.is_demo ? (job.accident_classifier_used
+            ? html`<span class="ov br" title="Collision candidates confirmed by the team accident classifier">demo detector + classifier</span>`
+            : html`<span class="ov br" title="Collision motion heuristic only; the accident classifier is not used for this feed">demo detector</span>`) : ""}
         </div></div>
         <div class="feed-meta">
           ${top ? html`<span class="what sev-text-${top.severity}">${label(top.incident_type)} · ${fmtPct(top.peak_confidence)}</span>

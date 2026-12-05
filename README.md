@@ -210,6 +210,33 @@ Tables: `users`, `locations`, `cameras`, `incidents`, `detections`, `alerts`,
 | `INCIDENT_DEDUP_WINDOW_SECONDS` | 300 | merge window for repeated events |
 | `FILE_PLAYBACK_REALTIME` | `false` (`true` in `.env.example`) | pace file sources at their frame rate (dashboard demo) |
 | `EVIDENCE_DIR` | `data/evidence` | confirming frame stored per incident (git-ignored) |
+| `ACCIDENT_CLASSIFIER` | `auto` | `auto` = confirm demo collision candidates with the team classifier when installed; `off` |
+| `ACCIDENT_CLASSIFIER_PATH` / `ACCIDENT_DENSENET_PATH` | `ml/models/accident_ann.h5` / `densenet201_notop.h5` | local model files (git-ignored) |
+| `ACCIDENT_CLASSIFIER_THRESHOLD` | 0.84 | minimum classifier score (value from the original project) |
+| `ACCIDENT_CLASSIFIER_SKIP_CAMERAS` | `Highway Junction` | camera names (comma-separated) monitored without the classifier |
+
+### Team accident classifier (optional second stage)
+
+The road-accident classifier from the team's earlier project
+[CCTVAccidentDetection](https://github.com/iamreubengm/CCTVAccidentDetection) (commit `87991eb`,
+`ANN_model.h5`) confirms every collision candidate of the demo motion heuristic. As in the original
+code, the candidate region plus a margin is cropped, converted to grayscale at 224×224, turned into
+DenseNet-201 (ImageNet) features and scored by the dense network; only scores ≥ 0.84 count as an
+accident, and the incident's confidence is that score. Install it with
+
+```bash
+pip install -r requirements-accident.txt          # TensorFlow
+python scripts/setup/fetch_accident_classifier.py # model + DenseNet weights, hash-verified, into ml/models/
+```
+
+`GET /api/v1/detection/status` reports `model.accident_classifier.state` (`ACTIVE`, `OFF` or
+`UNAVAILABLE` with the reason), and the dashboard banner says when it is active. Without TensorFlow or
+the files, the app behaves exactly as before. A trained YOLO model replaces the demo path, classifier included.
+
+The seeded `Highway Junction` demo camera plays the computer-generated crash, which the classifier
+(trained on real CCTV) rejects, so that camera is listed in `ACCIDENT_CLASSIFIER_SKIP_CAMERAS` and runs
+on the motion heuristic alone. Uploads and every other camera use the classifier. Each job reports
+`accident_classifier_used`, and the Monitoring feed shows `demo detector + classifier` or `demo detector`.
 
 Risk score: `100 × (w_c·confidence + w_p·persistence + w_s·hazard factor)`, always 0–100;
 bands LOW ≤ 30 < MEDIUM ≤ 55 < HIGH ≤ 75 < CRITICAL. These are **prototype design
@@ -289,6 +316,12 @@ Test plan, coverage of each requirement and the execution record:
   CCTV clips it flagged 9 of 12 accident clips — without verifying that it flagged the moment of the
   crash — and **both no-accident clips** (false alarms from traffic, trees, shadows). It is a
   pipeline demonstration, not an accident detector.
+* With the team accident classifier as confirmation, the same 14 clips gave **no false alarms** but
+  only **3 of 12** accident clips (V4, V7, V10). The classifier also rejects the computer-generated
+  junction clip, so the `Highway Junction` demo camera runs without it (heuristic only); uploading
+  that clip gives no incident while the classifier is active. Its crops come from motion blobs,
+  not the YOLO vehicle boxes the original project used, which likely costs recall. On a CPU, DenseNet-201 runs
+  at about 1–2× real time on most clips but up to ~9× slower than real time on busy scenes.
 * Bounding-box detection is a weak fit for accidents and falls.
 * The incident map needs internet for the street tiles (markers still work offline). Incidents from
   camera-less uploads sit at the location the operator chose, which is not verified.

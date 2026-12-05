@@ -15,7 +15,9 @@ Two implementations exist:
   accidents: two moving objects merge and the merged object then stays stopped.
   It does not recognise vehicles; queues, parking and occlusions can trigger it
   and many real crashes are missed.
-* ``DemoHazardDetector`` — runs both demo heuristics (used when no trained model).
+* ``DemoHazardDetector`` — runs both demo heuristics (used when no trained model). When the team's
+  accident classifier is installed (``accident_classifier.py``) every collision candidate must also be
+  confirmed by it.
 
 Weights are never downloaded automatically; only a local file is loaded.
 """
@@ -29,6 +31,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from backend.app.ai.accident_classifier import AccidentCropClassifier, ClassifierStatus, crop_region
 from backend.app.core.enums import HazardType, ModelStatus
 
 
@@ -58,9 +61,11 @@ class DetectorInfo:
     supported_hazards: list[str] = field(default_factory=list)
     message: str = ""
     model_classes: list[str] = field(default_factory=list)
+    accident_classifier: ClassifierStatus | None = None
 
     def as_dict(self) -> dict:
         return {
+            "accident_classifier": self.accident_classifier.as_dict() if self.accident_classifier else None,
             "model_status": self.status.value,
             "mode": self.mode,
             "detector": self.name,
@@ -84,10 +89,16 @@ class BaseDetector(ABC):
     def detect(self, image: np.ndarray) -> list[Detection]:
         """Return hazard detections for one BGR image."""
 
-    def for_stream(self) -> "BaseDetector":
+    def for_stream(self, *, confirm_collisions: bool = True) -> "BaseDetector":
         """Detector to use for one video stream. Stateless detectors return themselves;
-        detectors that keep per-stream state (motion history) return a fresh instance."""
+        detectors that keep per-stream state (motion history) return a fresh instance.
+        ``confirm_collisions=False`` skips the accident classifier for this stream (demo camera)."""
         return self
+
+    @property
+    def confirms_collisions(self) -> bool:
+        """True when road-accident candidates are confirmed by the team accident classifier."""
+        return False
 
 
 # ----------------------------------------------------------------------
@@ -325,29 +336,66 @@ class DemoCollisionHeuristic:
 
 
 class DemoHazardDetector(BaseDetector):
-    """DEMO ONLY. Fire colour heuristic + collision motion heuristic. One instance per stream (``for_stream``)."""
+    """DEMO ONLY. Fire colour heuristic + collision motion heuristic. One instance per stream (``for_stream``).
+
+    With ``classifier`` set, a collision candidate is reported only if the team's accident classifier
+    scores its crop at or above its threshold; the reported confidence is then that score."""
 
     name = "demo-heuristics"
     is_demo = True
+    CONFIRMED_LABEL = "motion+team_classifier:accident"
+    MAX_SCORED_PER_FRAME = 3   # largest candidates only: DenseNet-201 is ~0.5 s per crop on a CPU
+    REUSE_IOU = 0.7            # a stopped crash keeps (almost) the same box ...
+    REUSE_FRAMES = 4           # ... so its score is reused for a few sampled frames instead of recomputed
 
-    def __init__(self, fire: DemoFireColorDetector | None = None):
+    def __init__(self, fire: DemoFireColorDetector | None = None, classifier: AccidentCropClassifier | None = None):
         self.fire = fire or DemoFireColorDetector()
+        self.classifier = classifier
         self.collision = DemoCollisionHeuristic()
+        self._frame = 0
+        self._scored: list[tuple[tuple[float, float, float, float], float, int]] = []  # box, score, frame
 
     @property
     def supported_hazards(self) -> set[HazardType]:
         return {HazardType.FIRE, HazardType.ROAD_ACCIDENT}
 
-    def for_stream(self) -> "DemoHazardDetector":
-        return DemoHazardDetector(self.fire)  # the fire heuristic is stateless and can be shared
+    def for_stream(self, *, confirm_collisions: bool = True) -> "DemoHazardDetector":
+        # the fire heuristic and the classifier are stateless (classifier is thread-safe) and shared
+        return DemoHazardDetector(self.fire, self.classifier if confirm_collisions else None)
+
+    @property
+    def confirms_collisions(self) -> bool:
+        return self.classifier is not None
 
     def detect(self, image: np.ndarray) -> list[Detection]:
-        return self.fire.detect(image) + self.collision.detect(image)
+        self._frame += 1
+        collisions = self.collision.detect(image)
+        if self.classifier is not None and collisions:
+            collisions = self._confirm(image, collisions)
+        return self.fire.detect(image) + collisions
+
+    def _confirm(self, image: np.ndarray, candidates: list[Detection]) -> list[Detection]:
+        area = lambda d: (d.bbox[2] - d.bbox[0]) * (d.bbox[3] - d.bbox[1])  # noqa: E731
+        candidates = sorted(candidates, key=area, reverse=True)[: self.MAX_SCORED_PER_FRAME]
+        self._scored = [e for e in self._scored if self._frame - e[2] <= self.REUSE_FRAMES]
+        scores: list[float | None] = []
+        for d in candidates:
+            prev = max(self._scored, key=lambda e: _iou(e[0], d.bbox), default=None)
+            scores.append(prev[1] if prev is not None and _iou(prev[0], d.bbox) >= self.REUSE_IOU else None)
+        todo = [i for i, sc in enumerate(scores) if sc is None]
+        if todo:
+            fresh = self.classifier.score([crop_region(image, candidates[i].bbox) for i in todo])
+            for i, sc in zip(todo, fresh, strict=True):
+                scores[i] = sc
+                self._scored.append((candidates[i].bbox, sc, self._frame))
+        return [replace(d, confidence=round(min(sc, 0.999), 3), raw_label=self.CONFIRMED_LABEL)
+                for d, sc in zip(candidates, scores, strict=True) if sc >= self.classifier.threshold]
 
 
 # ----------------------------------------------------------------------
 def build_detector(mode: str, weights_path: Path, class_map: dict[str, str], device: str = "cpu",
-                   min_confidence: float = 0.1) -> tuple[BaseDetector | None, DetectorInfo]:
+                   min_confidence: float = 0.1, accident_classifier: AccidentCropClassifier | None = None,
+                   classifier_status: ClassifierStatus | None = None) -> tuple[BaseDetector | None, DetectorInfo]:
     """Create the configured detector.
 
     * ``yolo``: trained model or nothing (``MODEL_NOT_AVAILABLE``).
@@ -369,9 +417,12 @@ def build_detector(mode: str, weights_path: Path, class_map: dict[str, str], dev
     else:
         reason = "DETECTOR_MODE=demo"
 
-    demo = DemoHazardDetector()
+    demo = DemoHazardDetector(classifier=accident_classifier)
+    confirm = (" Collision candidates are confirmed by the team accident classifier."
+               if accident_classifier is not None else "")
     return demo, DetectorInfo(
         ModelStatus.DEMO_MODE, mode, demo.name, True, sorted(h.value for h in demo.supported_hazards),
         "DEMONSTRATION MODE: colour heuristic for fire-like regions and motion heuristic for vehicle "
-        f"collisions; not a validated hazard detector. Reason: {reason}",
+        f"collisions; not a validated hazard detector.{confirm} Reason: {reason}",
+        accident_classifier=classifier_status,
     )
