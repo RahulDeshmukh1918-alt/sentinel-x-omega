@@ -5,7 +5,9 @@
 Creates (each only if missing, so it is safe to re-run):
   * three example locations in Pune (coordinates are illustrative, not real installations)
   * "Demo Feed - Synthetic" : FILE camera playing data/sample_videos/synthetic_fire_demo.mp4
-  * "Highway Junction"      : FILE camera playing data/sample_videos/synthetic_accident_demo.mp4
+  * "Highway Junction"      : FILE camera playing data/sample_videos/real_accidents.m3u (the team's real
+                              accident clips V4, V7, V10 back to back) when fetch_real_clips.py has
+                              installed them, otherwise synthetic_accident_demo.mp4
   * "Lab Webcam"            : WEBCAM camera on device 0 (works only if a webcam exists)
 
 Incidents only appear after you run detection (dashboard -> Live monitoring -> Start).
@@ -25,6 +27,7 @@ from backend.app.core.enums import SourceType  # noqa: E402
 from backend.app.database.connection import get_session_factory, init_db  # noqa: E402
 from backend.app.models import Camera, Location  # noqa: E402
 from scripts.setup.generate_accident_video import generate as generate_accident  # noqa: E402
+from scripts.setup.fetch_real_clips import PLAYLIST, installed as real_clips_installed  # noqa: E402
 from scripts.setup.generate_sample_video import generate  # noqa: E402
 
 LOCATIONS = [
@@ -42,6 +45,12 @@ def main() -> int:
         if not path.exists():
             make(path)
             print(f"generated {path.relative_to(ROOT) if path.is_relative_to(ROOT) else path}")
+    # Highway Junction plays the team's real accident clips when installed (fetch_real_clips.py),
+    # otherwise the computer-generated crash (run without the classifier, which rejects it).
+    junction = PLAYLIST if real_clips_installed(settings.sample_video_path) else accident_video.name
+    if junction != PLAYLIST:
+        print("note: real accident clips not installed (python scripts/setup/fetch_real_clips.py); "
+              "Highway Junction uses the synthetic crash clip")
     init_db()
     with get_session_factory()() as s:
         locs = {}
@@ -55,7 +64,7 @@ def main() -> int:
             locs[name] = loc
         cameras = [
             ("Demo Feed - Synthetic", SourceType.FILE, video.name, LOCATIONS[0][0]),
-            ("Highway Junction", SourceType.FILE, accident_video.name, LOCATIONS[2][0]),
+            ("Highway Junction", SourceType.FILE, junction, LOCATIONS[2][0]),
             ("Lab Webcam", SourceType.WEBCAM, "0", LOCATIONS[1][0]),
         ]
         for name, stype, uri, loc_name in cameras:

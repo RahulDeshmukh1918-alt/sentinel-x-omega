@@ -213,7 +213,9 @@ Tables: `users`, `locations`, `cameras`, `incidents`, `detections`, `alerts`,
 | `ACCIDENT_CLASSIFIER` | `auto` | `auto` = confirm demo collision candidates with the team classifier when installed; `off` |
 | `ACCIDENT_CLASSIFIER_PATH` / `ACCIDENT_DENSENET_PATH` | `ml/models/accident_ann.h5` / `densenet201_notop.h5` | local model files (git-ignored) |
 | `ACCIDENT_CLASSIFIER_THRESHOLD` | 0.84 | minimum classifier score (value from the original project) |
-| `ACCIDENT_CLASSIFIER_SKIP_CAMERAS` | `Highway Junction` | camera names (comma-separated) monitored without the classifier |
+| `ACCIDENT_CLASSIFIER_SKIP_CAMERAS` | *(empty)* | camera names (comma-separated) monitored without the classifier |
+| `ACCIDENT_CLASSIFIER_SKIP_SOURCES` | `synthetic_accident_demo.mp4` | FILE camera clips (comma-separated) played without the classifier |
+| `CAMERA_HAZARDS` | `Highway Junction=ROAD_ACCIDENT` | hazards a camera checks when started without an explicit choice (`Name=HAZARD[,HAZARD]; Name=…`); other cameras check everything |
 
 ### Team accident classifier (optional second stage)
 
@@ -239,16 +241,33 @@ accident, and the incident's confidence is that score. Install it with
 ```bash
 pip install -r requirements-accident.txt          # TensorFlow
 python scripts/setup/fetch_accident_classifier.py # model + DenseNet weights, hash-verified, into ml/models/
+python scripts/setup/fetch_real_clips.py          # optional: team's real accident clips for Highway Junction
 ```
 
 `GET /api/v1/detection/status` reports `model.accident_classifier.state` (`ACTIVE`, `OFF` or
 `UNAVAILABLE` with the reason), and the dashboard banner says when it is active. Without TensorFlow or
 the files, the app behaves exactly as before. A trained YOLO model replaces the demo path, classifier included.
 
-The seeded `Highway Junction` demo camera plays the computer-generated crash, which the classifier
-(trained on real CCTV) rejects, so that camera is listed in `ACCIDENT_CLASSIFIER_SKIP_CAMERAS` and runs
-on the motion heuristic alone. Uploads and every other camera use the classifier. Each job reports
-`accident_classifier_used`, and the Monitoring feed shows `demo detector + classifier` or `demo detector`.
+**Real accident clips on the Highway Junction camera.** `python scripts/setup/fetch_real_clips.py`
+installs three real CCTV clips from the team's repository (V4, V7, V10 at the pinned commit, SHA-256
+checked; `--from <back_end folder>` copies a local clone instead) and the playlist
+`data/sample_videos/real_accidents.m3u`. A FILE camera may point at an `.m3u` playlist: its clips play
+back to back as one stream (frame numbers and video time continue; the job's `current_clip` names the
+clip), and at each cut open tracks end and the detector's motion history starts afresh. `seed_demo.py`
+gives `Highway Junction` the playlist when the clips are installed, otherwise the computer-generated
+crash. They are recorded footage played as a camera, not a live installation.
+
+Measured on one run (CPU, classifier active): a road accident was confirmed in each of the three clips
+(V4 at 1.8 s, V7 at 6.5 s, V10 at 8.7 s into the clip). Same camera + hazard inside the de-dup window
+(`INCIDENT_DEDUP_WINDOW_SECONDS`, 300 s) means they update **one** incident. Analysis ran slower than
+real time (≈2 min for 33 s of footage, mostly V4). The demo fire-colour heuristic raised a false *Fire*
+incident on V4 (real road footage), so `CAMERA_HAZARDS` makes Highway Junction check road accidents
+only; re-run that way, the same footage gave one road-accident incident and no fire.
+
+The computer-generated crash is rejected by the classifier (trained on real CCTV), so a camera playing
+`synthetic_accident_demo.mp4` (`ACCIDENT_CLASSIFIER_SKIP_SOURCES`) runs on the motion heuristic alone.
+Uploads and every other camera use the classifier. Each job reports `accident_classifier_used`, and the
+Monitoring feed shows `demo detector + classifier` or `demo detector`.
 
 Risk score: `100 × (w_c·confidence + w_p·persistence + w_s·hazard factor)`, always 0–100;
 bands LOW ≤ 30 < MEDIUM ≤ 55 < HIGH ≤ 75 < CRITICAL. These are **prototype design

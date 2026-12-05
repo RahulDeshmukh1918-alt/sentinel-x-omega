@@ -78,7 +78,7 @@ export async function render(root, { refreshSummary }) {
       const url = evidence || await snapshotFor(job);
       return { c, job, url, top, evidence: !!evidence };
     }));
-    const sig = JSON.stringify(tiles.map(({ c, job, url, top }) => [c.id, c.status, c.monitoring_job_id, url, job && [job.status, job.frames_read],
+    const sig = JSON.stringify(tiles.map(({ c, job, url, top }) => [c.id, c.status, c.monitoring_job_id, url, job && [job.status, job.frames_read, job.current_clip],
       top && [top.id, top.severity, top.peak_confidence, top.last_detection_at], enabled]));
     if (!cameras.length) return setHtml("feeds", "none", html`<div class="card"><div class="empty">No cameras configured. Add one on the Cameras page or run <span class="mono">python scripts/setup/seed_demo.py</span>.</div></div>`);
     setHtml("feeds", sig, html`${tiles.map(({ c, job, url, top, evidence }) => {
@@ -92,7 +92,7 @@ export async function render(root, { refreshSummary }) {
           ${url ? html`<img alt="Latest frame analysed for ${c.name}" src="${url}">`
             : html`<div class="no-signal">${offline ? "NO SIGNAL" : "NOT MONITORED"}<span class="muted small" style="letter-spacing:0">${c.last_error || "Start monitoring to analyse this source"}</span></div>`}
           ${evidence ? html`<span class="ov bl">evidence frame · ${incId(top.id)}</span>`
-            : job ? html`<span class="ov bl">${job.status === "RUNNING" ? "analysing" : job.status.toLowerCase()} · frame ${job.frames_read}${job.total_frames ? ` / ${job.total_frames}` : ""}</span>` : ""}
+            : job ? html`<span class="ov bl">${job.status === "RUNNING" ? "analysing" : job.status.toLowerCase()} · frame ${job.frames_read}${job.total_frames ? ` / ${job.total_frames}` : ""}${job.current_clip && job.source_label !== job.current_clip ? ` · ${job.current_clip}` : ""}</span>` : ""}
           ${job && job.is_demo ? (job.accident_classifier_used
             ? html`<span class="ov br" title="Possible collisions are confirmed by the team accident classifier">demo detector + classifier</span>`
             : html`<span class="ov br" title="Collision motion detector only; the accident classifier is not used for this feed">demo detector</span>`) : ""}

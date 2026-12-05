@@ -43,6 +43,7 @@ class JobOut(BaseModel):
     hazards: list[HazardType] | None = None
     location_id: int | None = None
     accident_classifier_used: bool = False
+    current_clip: str | None = None
 
 
 class DetectionStatusOut(BaseModel):
