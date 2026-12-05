@@ -18,7 +18,7 @@ export async function render(root, { param, refreshSummary }) {
     inc = i;
     const ev = await evidenceFor(i);
     mount(root, html`<div class="btn-row"><a href="#/incidents">← Incidents</a><span class="muted">·</span><a href="#/monitoring">Live monitoring</a><span class="muted">·</span><a href="#/response/${i.id}">Response guide</a></div>
-      ${i.is_demo ? html`<div class="banner warn"><div><strong>Demo detection</strong>Produced by the colour-heuristic demo detector, not a trained model. Treat it as a pipeline demonstration.</div></div>` : ""}
+      ${i.is_demo ? html`<div class="banner warn"><div><strong>Demo detection</strong>Produced by a demo heuristic (fire colour or collision motion), not a trained model. Treat it as a pipeline demonstration.</div></div>` : ""}
       <section class="card"><div class="card-head">
         <h2 class="mono">${incId(i.id)}</h2><span>${label(i.incident_type)}</span>${severityBadge(i.severity)}${statusBadge(i.status)}${i.is_demo ? demoBadge() : ""}
         <span class="badge outline">${i.source.replace("_", " ")}</span><div class="spacer"></div>

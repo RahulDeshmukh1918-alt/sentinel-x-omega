@@ -4,12 +4,14 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from backend.app.core.enums import JobStatus, SourceType
+from backend.app.core.enums import HazardType, JobStatus, SourceType
 from backend.app.schemas.common import UTCDateTime
 
 
 class StartDetectionRequest(BaseModel):
     camera_id: int = Field(gt=0)
+    hazards: list[HazardType] | None = Field(default=None, min_length=1,
+                                             description="report only these hazards (default: all supported)")
 
 
 class StopDetectionRequest(BaseModel):
@@ -38,6 +40,8 @@ class JobOut(BaseModel):
     error_code: str | None
     error_message: str | None
     has_snapshot: bool
+    hazards: list[HazardType] | None = None
+    location_id: int | None = None
 
 
 class DetectionStatusOut(BaseModel):

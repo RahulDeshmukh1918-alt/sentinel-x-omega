@@ -149,3 +149,65 @@ def test_file_playback_realtime_paces_jobs(tmp_path, sample_dir, create_user, db
         elapsed = time.monotonic() - started
         assert job["status"] == "COMPLETED" and job["incident_ids"] == []
         assert elapsed >= 1.5, f"2 s clip finished in {elapsed:.2f}s; real-time pacing not applied"
+
+
+# ---------------------------------------------------------------- road accident demo, hazard choice, upload location
+@pytest.fixture(scope="module")
+def accident_clip(tmp_path_factory):
+    from scripts.setup.generate_accident_video import generate as generate_accident
+
+    return generate_accident(tmp_path_factory.mktemp("acc") / "junction.mp4")
+
+
+def _upload(client, headers, path, **form):
+    with open(path, "rb") as fh:
+        return client.post(f"{API}/detection/analyze", headers=headers, files={"file": (path.name, fh, "video/mp4")},
+                           data={k: str(v) for k, v in form.items()})
+
+
+def test_upload_accident_clip_placed_at_chosen_location(client, auth_headers, accident_clip):
+    from tests.conftest import wait_for_job
+
+    op = auth_headers["OPERATOR"]
+    admin = auth_headers["ADMIN"]
+    loc = client.post(f"{API}/locations", headers=admin,
+                      json={"name": "Junction", "latitude": 18.4575, "longitude": 73.8579}).json()
+    res = _upload(client, op, accident_clip, hazard_type="ROAD_ACCIDENT", location_id=loc["id"])
+    assert res.status_code == 202, res.text
+    assert res.json()["hazards"] == ["ROAD_ACCIDENT"] and res.json()["location_id"] == loc["id"]
+    job = wait_for_job(client, op, res.json()["id"])
+    assert job["status"] == "COMPLETED" and len(job["incident_ids"]) == 1
+    inc = client.get(f"{API}/incidents/{job['incident_ids'][0]}", headers=op).json()
+    assert inc["incident_type"] == "ROAD_ACCIDENT" and inc["is_demo"]
+    assert inc["camera_id"] is None and inc["location_id"] == loc["id"]  # placed where the operator said
+    assert {a["recommended_department"] for a in inc["response_actions"]} >= {"Ambulance / EMS"}
+
+    # the same clip analysed for FIRE only produces nothing
+    res = _upload(client, op, accident_clip, hazard_type="FIRE")
+    assert wait_for_job(client, op, res.json()["id"])["incident_ids"] == []
+
+    # alert hazard filter
+    acc = client.get(f"{API}/alerts", headers=op, params={"hazard_type": "ROAD_ACCIDENT"}).json()
+    assert acc["total"] >= 1 and all(a["incident_type"] == "ROAD_ACCIDENT" for a in acc["items"])
+    assert client.get(f"{API}/alerts", headers=op, params={"hazard_type": "FIRE"}).json()["total"] == 0
+
+
+def test_upload_rejects_unsupported_hazard_and_unknown_location(client, auth_headers, accident_clip):
+    op = auth_headers["OPERATOR"]
+    res = _upload(client, op, accident_clip, hazard_type="SMOKE")
+    assert res.status_code == 422 and res.json()["error"]["code"] == "HAZARD_NOT_SUPPORTED"
+    assert set(res.json()["error"]["details"]["supported_hazards"]) == {"FIRE", "ROAD_ACCIDENT"}
+    res = _upload(client, op, accident_clip, location_id=99999)
+    assert res.status_code == 404
+    bad = client.get(f"{API}/alerts", headers=op, params={"hazard_type": "VOLCANO"})
+    assert bad.status_code == 422
+
+
+def test_suggested_department_is_most_urgent_recommendation(client, auth_headers):
+    op = auth_headers["OPERATOR"]
+    inc = _report(client, op)  # ROAD_ACCIDENT HIGH -> Ambulance / EMS then Traffic Police, both P2
+    assert [a["recommended_department"] for a in inc["response_actions"]] == ["Ambulance / EMS", "Traffic Police"]
+    assert {a["priority"] for a in inc["response_actions"]} == {"P2"}
+    assert inc["recommended_department"] == "Ambulance / EMS"  # the playbook's primary, not the last one stored
+    listed = client.get(f"{API}/incidents", headers=op).json()["items"]
+    assert next(i for i in listed if i["id"] == inc["id"])["recommended_department"] == "Ambulance / EMS"

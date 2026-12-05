@@ -2,7 +2,9 @@ import numpy as np
 import cv2
 import pytest
 
-from backend.app.ai.detector import DemoFireColorDetector, ModelNotAvailableError, YoloHazardDetector, build_detector
+from backend.app.ai.detector import (
+    DemoFireColorDetector, DemoHazardDetector, ModelNotAvailableError, YoloHazardDetector, build_detector,
+)
 from backend.app.core.config import DEFAULT_CLASS_MAP
 from backend.app.core.enums import HazardType, ModelStatus
 
@@ -23,12 +25,12 @@ def test_yolo_mode_without_weights_reports_model_not_available(tmp_path):
 
 def test_auto_mode_falls_back_to_labelled_demo(tmp_path):
     detector, info = build_detector("auto", tmp_path / "nope.pt", DEFAULT_CLASS_MAP)
-    assert isinstance(detector, DemoFireColorDetector)
+    assert isinstance(detector, DemoHazardDetector) and detector.is_demo
     assert info.status == ModelStatus.DEMO_MODE and info.is_demo
     assert "DEMONSTRATION" in info.message
     d = info.as_dict()
-    assert d["supported_hazards"] == ["FIRE"]
-    assert set(d["unsupported_hazards"]) == {"SMOKE", "ROAD_ACCIDENT", "ELECTRICAL_SPARK", "PERSON_FALL"}
+    assert d["supported_hazards"] == ["FIRE", "ROAD_ACCIDENT"]  # fire colour + collision motion heuristics
+    assert set(d["unsupported_hazards"]) == {"SMOKE", "ELECTRICAL_SPARK", "PERSON_FALL"}
 
 
 def test_demo_mode_explicit(tmp_path):

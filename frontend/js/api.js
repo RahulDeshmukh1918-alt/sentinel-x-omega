@@ -111,10 +111,12 @@ export const api = {
   startDetection: (cameraId) => request("POST", "/detection/start", { body: { camera_id: cameraId } }),
   stopDetection: (jobId) => request("POST", "/detection/stop", { body: { job_id: jobId } }),
   job: (id) => request("GET", `/detection/jobs/${id}`),
-  analyze: (file, cameraId) => {
+  analyze: (file, { cameraId, hazardType, locationId } = {}) => {
     const fd = new FormData();
     fd.append("file", file);
     if (cameraId) fd.append("camera_id", cameraId);
+    if (hazardType) fd.append("hazard_type", hazardType);
+    if (locationId) fd.append("location_id", locationId);
     return request("POST", "/detection/analyze", { form: fd });
   },
   evidenceUrl: async (incidentId) => {

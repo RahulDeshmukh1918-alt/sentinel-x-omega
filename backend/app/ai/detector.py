@@ -11,6 +11,11 @@ Two implementations exist:
   flags bright red/orange/yellow regions as "fire-like". It exists only so the
   full pipeline can be demonstrated without trained weights. It is not a fire
   detector: any orange object can trigger it, and real fire can be missed.
+* ``DemoCollisionHeuristic`` — a **demonstration** motion heuristic for road
+  accidents: two moving objects merge and the merged object then stays stopped.
+  It does not recognise vehicles; queues, parking and occlusions can trigger it
+  and many real crashes are missed.
+* ``DemoHazardDetector`` — runs both demo heuristics (used when no trained model).
 
 Weights are never downloaded automatically; only a local file is loaded.
 """
@@ -78,6 +83,11 @@ class BaseDetector(ABC):
     @abstractmethod
     def detect(self, image: np.ndarray) -> list[Detection]:
         """Return hazard detections for one BGR image."""
+
+    def for_stream(self) -> "BaseDetector":
+        """Detector to use for one video stream. Stateless detectors return themselves;
+        detectors that keep per-stream state (motion history) return a fresh instance."""
+        return self
 
 
 # ----------------------------------------------------------------------
@@ -183,6 +193,159 @@ class DemoFireColorDetector(BaseDetector):
 
 
 # ----------------------------------------------------------------------
+def _box(x: int, y: int, w: int, h: int) -> tuple[float, float, float, float]:
+    return (float(x), float(y), float(x + w), float(y + h))
+
+
+def _overlap(a, b) -> float:
+    """Intersection area of two (x1, y1, x2, y2) boxes."""
+    return max(0.0, min(a[2], b[2]) - max(a[0], b[0])) * max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
+
+
+def _iou(a, b) -> float:
+    inter = _overlap(a, b)
+    union = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter
+    return inter / union if union > 0 else 0.0
+
+
+def _centre(b) -> tuple[float, float]:
+    return ((b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0)
+
+
+class DemoCollisionHeuristic:
+    """DEMO ONLY. Motion heuristic for a road collision, evaluated on the sampled frames of one stream.
+
+    1. Background subtraction (MOG2) gives moving foreground blobs; blobs are matched to the
+       previous frame's blobs to estimate their speed (pixels per sampled frame).
+    2. A blob that overlaps two previously separate, *moving* blobs is an impact candidate.
+    3. The candidate is reported only while the merged blob stays put (centre moves less than
+       ``stop_ratio`` x the pre-impact speed) and keeps its size. Vehicles that merge while
+       passing each other keep moving or change shape, and are discarded.
+
+    Temporal validation in the pipeline then requires the report on several consecutive samples.
+    It is not a vehicle or crash classifier; see the module docstring for its limits.
+    """
+
+    RAW_LABEL = "demo:collision_motion"
+
+    def __init__(self, min_area_ratio: float = 0.002, min_speed_ratio: float = 0.012, stop_ratio: float = 0.25,
+                 max_size_change: float = 0.2, warmup_frames: int = 3, learning_rate: float = 0.005,
+                 max_area_ratio: float = 0.2, global_change_ratio: float = 0.35):
+        self.min_area_ratio = min_area_ratio
+        self.min_speed_ratio = min_speed_ratio
+        self.stop_ratio = stop_ratio
+        self.max_size_change = max_size_change
+        self.warmup_frames = warmup_frames
+        # Fixed slow learning rate after warm-up: MOG2's automatic rate (1/frames seen) would absorb
+        # stopped vehicles into the background within a few samples early in a clip.
+        self.learning_rate = learning_rate
+        self.max_area_ratio = max_area_ratio            # larger blobs are not a vehicle (lighting, shadows)
+        self.global_change_ratio = global_change_ratio  # this much foreground = camera moved / scene changed
+        self._bg = cv2.createBackgroundSubtractorMOG2(history=300, varThreshold=36, detectShadows=False)
+        self._open = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
+        self._dilate = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
+        self._tracks: list[dict] = []    # blobs of the previous sampled frame: box, speed, velocity
+        self._impacts: list[dict] = []   # impact candidates being followed
+        self._frames = 0
+
+    def _blobs(self, image: np.ndarray) -> list[tuple[float, float, float, float]] | None:
+        """Foreground blobs, or None when most of the frame changed at once (camera shake, cut, exposure)."""
+        gray = cv2.GaussianBlur(cv2.cvtColor(image, cv2.COLOR_BGR2GRAY), (5, 5), 0)
+        fg = self._bg.apply(gray, learningRate=-1 if self._frames <= self.warmup_frames else self.learning_rate)
+        frame_area = float(image.shape[0] * image.shape[1])
+        if cv2.countNonZero(fg) > self.global_change_ratio * frame_area:
+            return None
+        fg = cv2.morphologyEx(fg, cv2.MORPH_OPEN, self._open)
+        fg = cv2.dilate(fg, self._dilate)
+        contours, _ = cv2.findContours(fg, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        min_area, max_area = self.min_area_ratio * frame_area, self.max_area_ratio * frame_area
+        boxes = [_box(*cv2.boundingRect(c)) for c in contours if cv2.contourArea(c) >= min_area]
+        return [b for b in boxes if (b[2] - b[0]) * (b[3] - b[1]) <= max_area]
+
+    def detect(self, image: np.ndarray) -> list[Detection]:
+        self._frames += 1
+        blobs = self._blobs(image)
+        if blobs is None:  # whole-scene change: motion history is meaningless, start over
+            self._tracks, self._impacts = [], []
+            return []
+        width = float(image.shape[1])
+        min_speed = self.min_speed_ratio * width
+        if self._frames <= self.warmup_frames:  # background model still settling
+            self._tracks = [{"box": b, "speed": 0.0, "v": (0.0, 0.0)} for b in blobs]
+            return []
+
+        tracks = []
+        for b in blobs:
+            # match against where previous blobs are expected to be now
+            prev = [t for t in self._tracks
+                    if _overlap(b, (t["box"][0] + t["v"][0], t["box"][1] + t["v"][1],
+                                    t["box"][2] + t["v"][0], t["box"][3] + t["v"][1])) > 0]
+            cx, cy = _centre(b)
+            if len(prev) == 1:
+                px, py = _centre(prev[0]["box"])
+                v = (cx - px, cy - py)
+                tracks.append({"box": b, "speed": float(np.hypot(*v)), "v": v})
+            else:
+                tracks.append({"box": b, "speed": max((t["speed"] for t in prev), default=0.0), "v": (0.0, 0.0)})
+            moving = [t for t in prev if t["speed"] >= min_speed]
+            if len(moving) >= 2 and not any(_iou(b, i["box"]) > 0.3 for i in self._impacts):
+                self._impacts.append({"box": b, "pre_speed": max(t["speed"] for t in moving), "still": 0, "missing": 0})
+        self._tracks = tracks
+
+        out: list[Detection] = []
+        kept = []
+        for imp in self._impacts:
+            match = max(blobs, key=lambda b: _iou(b, imp["box"]), default=None)
+            if match is None or _iou(match, imp["box"]) < 0.3:
+                imp["missing"] += 1
+                if imp["missing"] <= 2:
+                    kept.append(imp)
+                continue
+            imp["missing"] = 0
+            (ox, oy), (nx, ny) = _centre(imp["box"]), _centre(match)
+            moved = float(np.hypot(nx - ox, ny - oy))
+            old_area = (imp["box"][2] - imp["box"][0]) * (imp["box"][3] - imp["box"][1])
+            new_area = (match[2] - match[0]) * (match[3] - match[1])
+            size_change = abs(new_area - old_area) / max(old_area, 1.0)
+            if moved <= self.stop_ratio * imp["pre_speed"] and size_change <= self.max_size_change:
+                imp["still"] += 1
+            elif moved > 0.6 * imp["pre_speed"] or size_change > 2 * self.max_size_change:
+                continue  # merged blob keeps moving or reshapes: vehicles passed each other
+            else:
+                imp["still"] = 0
+            imp["box"] = match
+            kept.append(imp)
+            if imp["still"] >= 1:
+                # Heuristic score, NOT a calibrated probability.
+                score = 0.55 + 0.25 * min(1.0, imp["pre_speed"] / (0.03 * width)) + 0.04 * min(imp["still"], 5)
+                out.append(Detection(HazardType.ROAD_ACCIDENT, round(min(score, 0.99), 3), match,
+                                     self.RAW_LABEL, is_demo=True))
+        self._impacts = kept
+        return out
+
+
+class DemoHazardDetector(BaseDetector):
+    """DEMO ONLY. Fire colour heuristic + collision motion heuristic. One instance per stream (``for_stream``)."""
+
+    name = "demo-heuristics"
+    is_demo = True
+
+    def __init__(self, fire: DemoFireColorDetector | None = None):
+        self.fire = fire or DemoFireColorDetector()
+        self.collision = DemoCollisionHeuristic()
+
+    @property
+    def supported_hazards(self) -> set[HazardType]:
+        return {HazardType.FIRE, HazardType.ROAD_ACCIDENT}
+
+    def for_stream(self) -> "DemoHazardDetector":
+        return DemoHazardDetector(self.fire)  # the fire heuristic is stateless and can be shared
+
+    def detect(self, image: np.ndarray) -> list[Detection]:
+        return self.fire.detect(image) + self.collision.detect(image)
+
+
+# ----------------------------------------------------------------------
 def build_detector(mode: str, weights_path: Path, class_map: dict[str, str], device: str = "cpu",
                    min_confidence: float = 0.1) -> tuple[BaseDetector | None, DetectorInfo]:
     """Create the configured detector.
@@ -206,9 +369,9 @@ def build_detector(mode: str, weights_path: Path, class_map: dict[str, str], dev
     else:
         reason = "DETECTOR_MODE=demo"
 
-    demo = DemoFireColorDetector()
+    demo = DemoHazardDetector()
     return demo, DetectorInfo(
         ModelStatus.DEMO_MODE, mode, demo.name, True, sorted(h.value for h in demo.supported_hazards),
-        "DEMONSTRATION MODE: colour heuristic for fire-like regions only; not a validated hazard detector. "
-        f"Reason: {reason}",
+        "DEMONSTRATION MODE: colour heuristic for fire-like regions and motion heuristic for vehicle "
+        f"collisions; not a validated hazard detector. Reason: {reason}",
     )

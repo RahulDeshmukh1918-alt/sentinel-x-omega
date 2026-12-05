@@ -4,15 +4,16 @@
 import { api, session } from "../js/api.js";
 import { auditList, evidenceFor, handleLifecycleClick, lifecycleButtons } from "../js/actions.js";
 import {
-  $, bySeverityThenTime, camCode, demoBadge, errorToast, fmtPct, html, incId, label, modelBanner, mount, place,
-  relTime, severityBadge, statusBadge, toast,
+  $, FILTER_HAZARDS, bindHazardFilter, bySeverityThenTime, camCode, demoBadge, errorToast, fmtPct, getHazardFilter,
+  hazardFilterControl, html, incId, label, modelBanner, mount, place, relTime, severityBadge, statusBadge, toast,
 } from "../js/dashboard.js";
 
 const LIVE_JOB = (j) => j && (j.status === "RUNNING" || j.status === "QUEUED");
 
 export async function render(root, { refreshSummary }) {
   const canOperate = session.hasRole("OPERATOR");
-  const st = { selected: null, selectedJob: null, sig: {}, snaps: new Map(), detail: null, data: null, busy: false };
+  const st = { selected: null, selectedJob: null, sig: {}, snaps: new Map(), detail: null, data: null, busy: false,
+    uploadJob: null, upIncidents: new Map() };
 
   mount(root, html`<div id="mon-banner"></div>
     <div class="mon">
@@ -21,18 +22,24 @@ export async function render(root, { refreshSummary }) {
         <section><div class="section-title"><h3 id="net-title">Camera network</h3></div><div class="netstrip" id="net"></div></section>
       </div>
       <aside class="grid" style="gap:14px">
-        <section><div class="section-title"><h3 id="queue-title">Incident queue</h3></div><div class="queue" id="queue"></div></section>
+        <section><div class="section-title"><h3 id="queue-title">Incident queue</h3></div>
+          <div class="queue-filter">${hazardFilterControl()}</div><div class="queue" id="queue"></div></section>
         <section id="sel"></section>
         <section><div class="section-title"><h3>Audit history</h3></div><div id="audit" class="muted small">Select an incident.</div></section>
       </aside>
     </div>
     <div class="grid cols-2">
       <section class="card"><div class="card-head"><h2>Analyse a video file</h2></div>
-        <div class="card-body">${canOperate ? html`<form id="upload-form" class="toolbar">
-          <div class="field" style="flex:1;min-width:220px"><label for="vid">Video (mp4, avi, mov, mkv, webm)</label><input id="vid" name="file" type="file" accept="video/*,.mp4,.avi,.mov,.mkv,.webm" required></div>
-          <div class="field"><label for="upcam">Link to camera (optional)</label><select id="upcam" name="camera_id"><option value="">— none —</option></select></div>
-          <button class="btn primary" type="submit">Upload &amp; analyse</button></form>
-          <p class="muted small" style="margin:10px 0 0">Footage runs through the same pipeline in the background and is deleted after analysis (configurable).</p>`
+        <div class="card-body">${canOperate ? html`<form id="upload-form" class="upload-form">
+          <div class="field" style="grid-column:1 / -1"><label for="vid">Video (mp4, avi, mov, mkv, webm)</label><input id="vid" name="file" type="file" accept="video/*,.mp4,.avi,.mov,.mkv,.webm" required></div>
+          <div class="field"><label for="uphz">Detect</label><select id="uphz" name="hazard_type"><option value="">All supported hazards</option>
+            ${FILTER_HAZARDS.map((h) => html`<option value="${h}">${label(h)} only</option>`)}</select></div>
+          <div class="field"><label for="upcam">Camera (optional)</label><select id="upcam" name="camera_id"><option value="">— none —</option></select></div>
+          <div class="field" id="uploc-field"><label for="uploc">Location (when no camera)</label><select id="uploc" name="location_id"><option value="">Unknown — not shown on map</option></select></div>
+          <div class="field" style="align-self:end"><button class="btn primary" type="submit">Upload &amp; analyse</button></div></form>
+          <p class="muted small" id="uploc-note" style="margin:10px 0 0">Footage runs through the same pipeline in the background and is deleted after analysis (configurable).
+            With no camera, incidents are placed at the chosen location, which is <b>approximate</b> — it is what you selected, not where the footage was verified to come from.</p>
+          <div id="up-result" class="up-result" hidden></div>`
           : html`<p class="muted">Operator role required to run detection.</p>`}</div></section>
       <section class="card"><div class="card-head"><h2>Processed frame</h2><div class="spacer"></div><span id="snap-label" class="muted mono"></span></div>
         <div class="card-body"><div class="snapshot" id="snap">Select a job below to view its latest analysed frame.</div>
@@ -112,14 +119,17 @@ export async function render(root, { refreshSummary }) {
   }
 
   function renderQueue(incidents) {
-    const queue = incidents.slice().sort(bySeverityThenTime);
-    $("#queue-title", root).innerHTML = String(html`Incident queue<span class="sep">·</span>${queue.length} active`);
+    const hz = getHazardFilter();
+    const queue = incidents.filter((i) => !hz || i.incident_type === hz).sort(bySeverityThenTime);
+    const hidden = incidents.length - queue.length;
+    $("#queue-title", root).innerHTML = String(html`Incident queue<span class="sep">·</span>${queue.length} active${hidden ? html`<span class="muted" style="text-transform:none;letter-spacing:0;font-weight:400"> · ${hidden} hidden by filter</span>` : ""}`);
     if (!queue.find((i) => i.id === st.selected)) st.selected = queue.length ? queue[0].id : null;
     setHtml("queue", JSON.stringify([st.selected, queue.map((i) => [i.id, i.severity, i.status])]), queue.length
       ? html`${queue.map((i) => html`<button class="q-item ${i.id === st.selected ? "selected" : ""}" data-sel="${i.id}">
           ${severityBadge(i.severity)}<span class="t">${label(i.incident_type)} · ${place(i)}</span>
           ${i.status !== "OPEN" ? html`<span class="badge outline" style="min-width:0;margin-left:auto">${i.status === "ACKNOWLEDGED" ? "ack" : "in progress"}</span>` : ""}</button>`)}`
-      : html`<div class="card"><div class="empty">No active incidents.${canOperate ? " Start monitoring a camera to run the detection pipeline." : ""}</div></div>`);
+      : html`<div class="card"><div class="empty">${hidden ? `No active ${label(hz).toLowerCase()} incidents (${hidden} of other hazards hidden by the filter).`
+        : `No active incidents.${canOperate ? " Start monitoring a camera to run the detection pipeline." : ""}`}</div></div>`);
     return queue;
   }
 
@@ -174,13 +184,43 @@ export async function render(root, { refreshSummary }) {
     setHtml("snap", url || "none", url ? html`<img alt="Latest analysed frame for job ${job.id}" src="${url}">` : html`No frame processed yet.`);
   }
 
+  async function renderUpload(jobs, locations) {
+    const box = $("#up-result", root);
+    const job = st.uploadJob && jobs.find((j) => j.id === st.uploadJob);
+    if (!box || !job) return;
+    box.hidden = false;
+    for (const id of job.incident_ids) {
+      if (!st.upIncidents.has(id)) st.upIncidents.set(id, await api.incident(id).catch(() => null));
+    }
+    const loc = job.location_id && locations.find((l) => l.id === job.location_id);
+    const kept = job.recent_detections.length;
+    const done = !LIVE_JOB(job);
+    const where = job.camera_id ? "at its camera's location"
+      : loc ? html`at <b>${loc.name}</b> <span class="badge outline" title="Chosen at upload; not verified">approximate</span>` : null;
+    const outcome = job.status === "FAILED" ? html`<p class="bad-text">Analysis failed: ${job.error_code} — ${job.error_message}</p>`
+      : job.incident_ids.length ? html`<ul class="up-incs">${job.incident_ids.map((id) => {
+        const inc = st.upIncidents.get(id);
+        return html`<li>${inc ? severityBadge(inc.severity) : ""}<a href="#/incident/${id}">${incId(id)}</a> ${inc ? html`${label(inc.incident_type)} · peak confidence ${fmtPct(inc.peak_confidence)}` : ""}
+          ${where ? html` · <a href="#/map/${id}">show on map</a>` : html` · <span class="muted">no location, not on map</span>`}</li>`;
+      })}</ul>${where ? html`<p class="muted small" style="margin:6px 0 0">Placed ${where}.</p>` : ""}`
+      : done ? html`<p><b>No incident confirmed.</b> ${kept ? `${kept} detection(s) passed the confidence threshold but did not persist long enough to be confirmed.` : "No detection passed the confidence threshold."}</p>`
+      : html`<p class="muted">Analysing… incidents appear here only once the pipeline confirms them.</p>`;
+    setHtml("up-result", JSON.stringify([job.id, job.status, job.frames_processed, job.incident_ids, kept, [...st.upIncidents.keys()]]), html`
+      <div class="up-head">${statusBadge(job.status)}<span class="mono">${job.id}</span><span>${job.source}</span>
+        <span class="muted small">${job.hazards ? job.hazards.map(label).join(", ") : "all supported hazards"}</span><div class="spacer"></div>
+        <span class="muted small mono">${job.frames_processed} frames analysed${job.progress !== null ? ` · ${fmtPct(job.progress)}` : ""}</span></div>
+      ${job.progress !== null ? html`<div class="progress"><i style="width:${Math.round(job.progress * 100)}%"></i></div>` : ""}
+      ${outcome}`);
+  }
+
   // ------------------------------------------------------------ data loop
   async function refresh() {
     if (st.busy) return;
     st.busy = true;
     try {
-      const [status, cameras, active] = await Promise.all([
+      const [status, cameras, active, locations] = await Promise.all([
         api.detectionStatus(), api.cameras(), api.incidents({ active_only: true, page_size: 100 }),
+        canOperate ? api.locations() : Promise.resolve([]),
       ]);
       $("#mon-banner", root).innerHTML = String(modelBanner(status.model));
       const enabled = status.model.detection_enabled;
@@ -193,6 +233,12 @@ export async function render(root, { refreshSummary }) {
       if (sel && sel.options.length !== cameras.length + 1) {
         sel.innerHTML = String(html`<option value="">— none —</option>${cameras.map((c) => html`<option value="${c.id}">${c.name}</option>`)}`);
       }
+      const locSel = $("#uploc", root);
+      if (locSel && locSel.options.length !== locations.length + 1) {
+        locSel.innerHTML = String(html`<option value="">Unknown — not shown on map</option>${locations.filter((l) => l.latitude !== null)
+          .map((l) => html`<option value="${l.id}">${l.name}</option>`)}`);
+      }
+      await renderUpload(status.jobs, locations);
       const upBtn = $("#upload-form button", root);
       if (upBtn && upBtn.textContent.startsWith("Upload")) upBtn.disabled = !enabled;
       await renderJobPanel(renderJobs(status.jobs));
@@ -236,8 +282,12 @@ export async function render(root, { refreshSummary }) {
     btn.disabled = true;
     btn.textContent = "Uploading…";
     try {
-      const job = await api.analyze(fd.get("file"), fd.get("camera_id"));
+      const job = await api.analyze(fd.get("file"), {
+        cameraId: fd.get("camera_id"), hazardType: fd.get("hazard_type"),
+        locationId: fd.get("camera_id") ? null : fd.get("location_id"),
+      });
       st.selectedJob = job.id;
+      st.uploadJob = job.id;
       toast(`Analysis started (job ${job.id})`, "success");
       form.reset();
     } catch (err) { errorToast(err); }
@@ -245,7 +295,12 @@ export async function render(root, { refreshSummary }) {
     await refresh().catch(errorToast);
   });
 
+  // camera chosen -> its own location is used, so the location picker does not apply
+  const camSel = $("#upcam", root);
+  if (camSel) camSel.addEventListener("change", () => { $("#uploc", root).disabled = !!camSel.value; });
+
+  const unbindHz = bindHazardFilter(root, () => { st.sig.queue = null; refresh().catch(errorToast); });
   await refresh();
   const t = setInterval(() => refresh().catch(() => {}), 2500);
-  return () => { clearInterval(t); st.snaps.forEach((s) => URL.revokeObjectURL(s.url)); };
+  return () => { clearInterval(t); unbindHz(); st.snaps.forEach((s) => URL.revokeObjectURL(s.url)); };
 }

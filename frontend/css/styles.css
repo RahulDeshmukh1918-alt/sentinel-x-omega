@@ -424,3 +424,71 @@ textarea { min-height: 70px; resize: vertical; }
   .toolbar .field { flex: 1 1 140px; }
   .hbar { grid-template-columns: 100px 1fr 36px; }
 }
+
+/* ---------- hazard filter (monitoring queue, alerts, incident map) ---------- */
+.hz-icon { vertical-align: -2px; flex: none; }
+.seg { display: inline-flex; border: 1px solid var(--border-strong); border-radius: 999px; overflow: hidden; background: var(--panel-2); }
+.seg button { display: inline-flex; align-items: center; gap: 5px; border: 0; background: transparent; color: var(--text-dim); font: inherit; font-size: 12px; padding: 5px 11px; cursor: pointer; white-space: nowrap; }
+.seg button + button { border-left: 1px solid var(--border-strong); }
+.seg button:hover { color: var(--text); }
+.seg button.on { background: var(--accent-bg); color: var(--accent); font-weight: 600; }
+.seg button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.queue-filter { margin: 0 0 10px; }
+.queue-filter .seg { width: 100%; }
+.queue-filter .seg button { flex: 1; justify-content: center; }
+
+/* ---------- upload analysis ---------- */
+.upload-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px 14px; align-items: end; }
+.upload-form select:disabled { opacity: 0.45; }
+.up-result { margin-top: 14px; padding: 12px 14px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--panel-2); }
+.up-result .up-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
+.up-result p { margin: 8px 0 0; }
+.up-incs { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
+.up-incs li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.bad-text { color: var(--critical); }
+
+/* ---------- incident map ---------- */
+.map-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; padding: 10px 18px; border-bottom: 1px solid var(--border); font-size: 12px; color: var(--text-dim); }
+.map-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.map-legend .lg { width: 12px; height: 12px; border-radius: 50%; border: 2px solid; display: inline-block; }
+.lg.sev-CRITICAL { border-color: var(--critical); background: var(--critical-bg); }
+.lg.sev-HIGH { border-color: var(--high); background: var(--high-bg); }
+.lg.sev-MEDIUM { border-color: var(--medium); background: var(--medium-bg); }
+.lg.sev-LOW { border-color: var(--low); background: var(--low-bg); }
+.lg.approx { border-style: dashed; border-color: var(--text-dim); }
+.lg.loc { border-color: var(--accent); background: var(--accent-bg); border-radius: 4px; }
+.map-wrap { position: relative; }
+.leaflet-host { height: 540px; background: #0a1222; border-radius: 0 0 var(--radius) var(--radius); }
+.map-note { position: absolute; left: 12px; right: 12px; top: 12px; z-index: 500; padding: 8px 12px; border-radius: var(--radius-sm); background: rgba(6, 11, 23, 0.88); border: 1px solid var(--medium); color: var(--medium); font-size: 12px; }
+/* dark street map to match the console theme (tiles only; markers keep their real colours) */
+.tiles-dark { filter: brightness(0.62) invert(1) contrast(2.6) hue-rotate(200deg) saturate(0.35) brightness(0.72); }
+.leaflet-container { font-family: var(--font); background: #0a1222; }
+.leaflet-container a { color: var(--accent); }
+.leaflet-control-attribution { background: rgba(6, 11, 23, 0.8) !important; color: var(--muted) !important; }
+.leaflet-bar a { background: var(--panel-2); color: var(--text); border-bottom-color: var(--border-strong); }
+.leaflet-bar a:hover { background: var(--panel-3); }
+.leaflet-popup-content-wrapper, .leaflet-popup-tip, .leaflet-tooltip { background: var(--panel); color: var(--text); border: 1px solid var(--border-strong); box-shadow: 0 6px 24px rgba(0, 0, 0, 0.5); }
+.leaflet-tooltip-top::before { border-top-color: var(--border-strong); }
+.leaflet-tooltip-bottom::before { border-bottom-color: transparent; }
+.leaflet-tooltip.loc-label { background: transparent; border: 0; box-shadow: none; color: #cfe8f2; font-size: 11px; font-weight: 600; text-shadow: 0 0 3px #000, 0 0 6px #000; padding: 0; }
+.map-pop { font-size: 12px; line-height: 1.45; min-width: 190px; }
+.map-pop .badge { font-size: 9px; padding: 0 5px; }
+.loc-pin { width: 22px; height: 22px; border-radius: 6px; display: grid; place-items: center; font: 700 11px var(--mono); color: var(--accent); background: rgba(6, 11, 23, 0.9); border: 2px solid var(--accent); box-shadow: 0 0 0 3px rgba(34, 195, 230, 0.18); }
+.inc-pin { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; color: #fff; border: 2px solid; cursor: pointer; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.6); transition: transform 0.12s; }
+.inc-pin:hover { transform: scale(1.15); }
+.inc-pin.sev-CRITICAL { background: #a6262b; border-color: #ff7b80; }
+.inc-pin.sev-HIGH { background: #b45a14; border-color: #ffb070; }
+.inc-pin.sev-MEDIUM { background: #94681c; border-color: #f3c46c; }
+.inc-pin.sev-LOW { background: #4a5870; border-color: #b9c6da; }
+.inc-pin.sev-CRITICAL::after { content: ""; position: absolute; width: 30px; height: 30px; border-radius: 50%; border: 2px solid var(--critical); animation: pin-pulse 1.8s ease-out infinite; pointer-events: none; }
+.inc-pin.approx { border-style: dashed; }
+.inc-pin.focus { outline: 3px solid var(--accent); outline-offset: 3px; }
+.inc-pin.sm { width: 22px; height: 22px; cursor: default; box-shadow: none; position: relative; }
+.inc-pin.sm::after { display: none; }
+.inc-pin.sm:hover { transform: none; }
+@keyframes pin-pulse { from { transform: scale(1); opacity: 0.9; } to { transform: scale(2); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .inc-pin.sev-CRITICAL::after { animation: none; } }
+.map-list { list-style: none; margin: 0; padding: 0; }
+.map-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 9px 16px; border-bottom: 1px solid var(--border); }
+.map-list li:last-child { border-bottom: 0; }
+@media (max-width: 760px) { .leaflet-host { height: 380px; } }

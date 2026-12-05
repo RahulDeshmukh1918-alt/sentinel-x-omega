@@ -1,51 +1,193 @@
+// Incident map: OpenStreetMap street map (Leaflet, vendored) with every location, its cameras and the
+// active incidents placed at their camera's location (or the location chosen for a camera-less upload).
+// All markers come from the API and refresh every few seconds. Street tiles need internet; without it the
+// markers are still placed by their stored coordinates. Clicking an incident marker opens the incident.
 import { api, session } from "../js/api.js";
-import { $, errorToast, escapeHtml, html, modalForm, mount, raw, toast } from "../js/dashboard.js";
+import {
+  $, FILTER_HAZARDS, bindHazardFilter, bySeverityThenTime, camCode, errorToast, escapeHtml, getHazardFilter,
+  hazardFilterControl, hazardIcon, html, incId, label, modalForm, mount, raw, relTime, severityBadge, statusBadge, toast,
+} from "../js/dashboard.js";
 
-// Schematic position plot from stored latitude/longitude. No map tiles are loaded,
-// so the page works offline; each location links out to OpenStreetMap.
-function plot(locations) {
-  const pts = locations.filter((l) => l.latitude !== null && l.longitude !== null);
-  if (!pts.length) return html`<div class="empty">No locations with coordinates yet.</div>`;
-  const W = 760, H = 380, P = 40;
-  const lats = pts.map((p) => p.latitude), lons = pts.map((p) => p.longitude);
-  let [minLat, maxLat, minLon, maxLon] = [Math.min(...lats), Math.max(...lats), Math.min(...lons), Math.max(...lons)];
-  const padLat = Math.max((maxLat - minLat) * 0.15, 0.002), padLon = Math.max((maxLon - minLon) * 0.15, 0.002);
-  minLat -= padLat; maxLat += padLat; minLon -= padLon; maxLon += padLon;
-  const x = (lon) => P + ((lon - minLon) / (maxLon - minLon)) * (W - 2 * P);
-  const y = (lat) => H - P - ((lat - minLat) / (maxLat - minLat)) * (H - 2 * P);
-  const grid = [0.25, 0.5, 0.75].map((f) => `<line class="grid-line" x1="${P + f * (W - 2 * P)}" x2="${P + f * (W - 2 * P)}" y1="${P}" y2="${H - P}"/>
-    <line class="grid-line" y1="${P + f * (H - 2 * P)}" y2="${P + f * (H - 2 * P)}" x1="${P}" x2="${W - P}"/>`).join("");
-  const marks = pts.map((p) => {
-    const active = p.active_incidents > 0;
-    const r = active ? 9 + Math.min(p.active_incidents, 6) * 1.5 : 6;
-    const right = x(p.longitude) > W * 0.6; // keep labels inside the plot
-    return `<g><circle cx="${x(p.longitude)}" cy="${y(p.latitude)}" r="${r}" fill="${active ? "var(--critical)" : "var(--accent)"}" fill-opacity="${active ? 0.85 : 0.6}" stroke="var(--bg)" stroke-width="2">
-      <title>${escapeHtml(p.name)}: ${p.active_incidents} active incident(s), ${p.camera_count} camera(s)</title></circle>
-      <text x="${x(p.longitude) + (right ? -(r + 5) : r + 5)}" y="${y(p.latitude) + 4}" text-anchor="${right ? "end" : "start"}">${escapeHtml(p.name)}${active ? ` (${p.active_incidents})` : ""}</text></g>`;
-  }).join("");
-  return raw(`<svg class="map-plot" viewBox="0 0 ${W} ${H}" role="img" aria-label="Schematic plot of monitored locations">${grid}${marks}
-    <text x="${P}" y="${H - 12}">${minLon.toFixed(4)}°E</text><text x="${W - P}" y="${H - 12}" text-anchor="end">${maxLon.toFixed(4)}°E</text>
-    <text x="8" y="${P}">${maxLat.toFixed(4)}°N</text><text x="8" y="${H - P}">${minLat.toFixed(4)}°N</text></svg>`);
+const TILE_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
+const TILE_ATTRIBUTION = '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> contributors';
+const PIN = 30;      // incident marker size (px)
+const SPREAD = 30;   // distance between incidents that share a location (px)
+
+let leafletLoading = null;
+/** Load the vendored Leaflet once (script + stylesheet). Resolves to window.L. */
+function loadLeaflet() {
+  if (window.L) return Promise.resolve(window.L);
+  if (!leafletLoading) {
+    leafletLoading = new Promise((resolve, reject) => {
+      const css = document.createElement("link");
+      css.rel = "stylesheet";
+      css.href = "/vendor/leaflet/leaflet.css";
+      document.head.append(css);
+      const js = document.createElement("script");
+      js.src = "/vendor/leaflet/leaflet.js";
+      js.onload = () => (window.L ? resolve(window.L) : reject(new Error("Leaflet did not initialise")));
+      js.onerror = () => { leafletLoading = null; reject(new Error("could not load /vendor/leaflet/leaflet.js")); };
+      document.head.append(js);
+    });
+  }
+  return leafletLoading;
 }
 
-export async function render(root) {
+const sourceTag = (c) => (c.source_type === "FILE" ? "demo sample clip" : c.source_type === "WEBCAM" ? "webcam" : "RTSP stream");
+
+function locationPopup(l, cams, incs) {
+  return String(html`<div class="map-pop">
+    <b>${l.name}</b><div class="muted small">${l.address || ""}</div>
+    <div class="mono small" style="margin:4px 0">${l.latitude.toFixed(5)}, ${l.longitude.toFixed(5)}</div>
+    ${cams.length ? html`<div class="small">${cams.map((c) => html`<div>${camCode(c.id)} · ${c.name} <span class="badge outline">${sourceTag(c)}</span></div>`)}</div>`
+      : html`<div class="muted small">No cameras at this location.</div>`}
+    <div class="small" style="margin-top:4px">${incs.length ? `${incs.length} active incident(s) shown` : "No active incidents"}</div>
+    <a class="small" target="_blank" rel="noopener noreferrer" href="https://www.openstreetmap.org/?mlat=${l.latitude}&mlon=${l.longitude}#map=17/${l.latitude}/${l.longitude}">Open in OpenStreetMap ↗</a>
+  </div>`);
+}
+
+function incidentTip(i, approx) {
+  return String(html`<div class="map-pop"><b>${incId(i.id)} · ${label(i.incident_type)}</b>${i.is_demo ? " · demo" : ""}
+    <div>${i.severity} · ${i.status.replace(/_/g, " ").toLowerCase()} · risk ${i.risk_score === null ? "n/a" : Math.round(i.risk_score)}</div>
+    <div class="muted small">${i.camera_id ? `${camCode(i.camera_id)} · ${i.camera_name}` : i.source_label || "manual report"} · ${relTime(i.last_detection_at)}</div>
+    ${approx ? html`<div class="small" style="color:var(--medium)">Approximate position: location chosen at upload</div>` : ""}
+    <div class="small">Click to open the incident</div></div>`);
+}
+
+export async function render(root, { param }) {
   const isAdmin = session.hasRole("ADMIN");
-  async function load() {
-    const locations = await api.locations();
-    mount(root, html`<section class="card"><div class="card-head"><h2>Location overview</h2><div class="spacer"></div>
-        <span class="muted" style="font-size:12px">Schematic coordinate plot (not a street map). Red = active incidents.</span></div>
-        <div class="card-body">${plot(locations)}</div></section>
-      <section class="card"><div class="card-head"><h2>Locations (${locations.length})</h2><div class="spacer"></div>
-        ${isAdmin ? html`<button class="btn primary" id="add-loc">Add location</button>` : ""}</div>
-        <div class="card-body flush table-wrap"><table><thead><tr><th>Name</th><th>Address</th><th>Coordinates</th><th>Cameras</th><th>Active incidents</th><th></th></tr></thead><tbody>
-        ${locations.length ? locations.map((l) => html`<tr><td><b>${l.name}</b></td><td>${l.address || "—"}</td>
-          <td class="mono">${l.latitude !== null ? `${l.latitude.toFixed(5)}, ${l.longitude.toFixed(5)}` : "—"}</td>
-          <td class="mono">${l.camera_count}</td>
-          <td>${l.active_incidents ? html`<a href="#/incidents" class="badge bad">${l.active_incidents} active</a>` : html`<span class="muted">0</span>`}</td>
-          <td>${l.latitude !== null ? html`<a target="_blank" rel="noopener noreferrer" href="https://www.openstreetmap.org/?mlat=${l.latitude}&mlon=${l.longitude}#map=17/${l.latitude}/${l.longitude}">Open map ↗</a>` : ""}</td></tr>`)
-          : html`<tr><td colspan="6" class="empty">No locations yet.</td></tr>`}</tbody></table></div></section>`);
-    const add = $("#add-loc", root);
-    if (add) add.addEventListener("click", async () => {
+  const focusId = Number(param) || null;
+  const st = { map: null, layer: null, fitted: false, sig: null, tileErrors: 0, tileOk: 0, focused: false };
+
+  mount(root, html`<section class="card"><div class="card-head"><div><h2>Incident map</h2>
+        <div class="muted small" id="map-sub">Active incidents at their camera's location · refreshes every 5 s</div></div><div class="spacer"></div>
+        ${hazardFilterControl()}</div>
+      <div class="map-legend">
+        ${FILTER_HAZARDS.map((h) => html`<span>${raw(hazardIcon(h, 14))} ${label(h)}</span>`)}
+        <span><i class="lg sev-CRITICAL"></i>Critical</span><span><i class="lg sev-HIGH"></i>High</span>
+        <span><i class="lg sev-MEDIUM"></i>Medium</span><span><i class="lg sev-LOW"></i>Low</span>
+        <span><i class="lg approx"></i>Approximate (upload)</span><span><i class="lg loc"></i>Location / cameras</span>
+      </div>
+      <div class="map-wrap"><div id="leaflet-map" class="leaflet-host" role="application" aria-label="Incident map"></div>
+        <div id="map-note" class="map-note" hidden></div></div></section>
+    <div class="grid cols-2">
+      <section class="card"><div class="card-head"><h2 id="list-title">Active incidents</h2></div><div class="card-body flush" id="inc-list"><div class="loading">Loading…</div></div></section>
+      <section class="card"><div class="card-head"><h2 id="loc-title">Locations</h2><div class="spacer"></div>
+        ${isAdmin ? html`<button class="btn primary sm" id="add-loc">Add location</button>` : ""}</div>
+        <div class="card-body flush table-wrap" id="loc-table"></div></section>
+    </div>`);
+
+  // ------------------------------------------------------------ map
+  try {
+    const L = await loadLeaflet();
+    st.map = L.map($("#leaflet-map", root), { zoomControl: true, attributionControl: true, worldCopyJump: true })
+      .setView([18.5, 73.85], 12);
+    L.tileLayer(TILE_URL, { maxZoom: 19, attribution: TILE_ATTRIBUTION, className: "tiles-dark" })
+      .on("tileerror", () => { st.tileErrors += 1; showTileNote(); })
+      .on("tileload", () => { st.tileOk += 1; showTileNote(); })
+      .addTo(st.map);
+    st.layer = L.layerGroup().addTo(st.map);
+  } catch (err) {
+    $("#map-note", root).hidden = false;
+    $("#map-note", root).textContent = `Map library unavailable (${err.message}); incidents are listed below.`;
+  }
+
+  function showTileNote() {
+    const note = $("#map-note", root);
+    if (!note) return;
+    const offline = st.tileErrors > 0 && st.tileOk === 0;
+    note.hidden = !offline;
+    if (offline) note.textContent = "Street map tiles could not be loaded (no internet?). Markers are still placed by their stored coordinates.";
+  }
+
+  function draw(locations, cameras, incidents) {
+    if (!st.map) return;
+    const L = window.L;
+    st.layer.clearLayers();
+    const located = locations.filter((l) => l.latitude !== null && l.longitude !== null);
+    for (const l of located) {
+      const cams = cameras.filter((c) => c.location_id === l.id);
+      const incs = incidents.filter((i) => i.location_id === l.id);
+      L.marker([l.latitude, l.longitude], {
+        icon: L.divIcon({ className: "", iconSize: [22, 22], iconAnchor: [11, 11],
+          html: `<div class="loc-pin" title="${escapeHtml(l.name)}">${cams.length}</div>` }),
+        keyboard: true, title: l.name, zIndexOffset: -100,
+      }).bindPopup(locationPopup(l, cams, incs)).bindTooltip(escapeHtml(l.name), { direction: "bottom", offset: [0, 10], className: "loc-label", permanent: true })
+        .addTo(st.layer);
+      // incidents sharing this location are spread on a small ring around it
+      incs.sort(bySeverityThenTime).forEach((i, k) => {
+        const n = incs.length;
+        const a = (2 * Math.PI * k) / n;  // first incident to the right of its location, others around it
+        const dx = Math.cos(a) * SPREAD;
+        const dy = Math.sin(a) * SPREAD;
+        const approx = !i.camera_id;
+        const m = L.marker([l.latitude, l.longitude], {
+          icon: L.divIcon({ className: "", iconSize: [PIN, PIN], iconAnchor: [PIN / 2 - dx, PIN / 2 - dy],
+            html: `<div class="inc-pin sev-${i.severity}${approx ? " approx" : ""}${i.id === focusId ? " focus" : ""}" data-inc="${i.id}">${hazardIcon(i.incident_type, 16)}</div>` }),
+          keyboard: true, title: `${incId(i.id)} ${label(i.incident_type)} ${i.severity}`, riseOnHover: true,
+          zIndexOffset: 100 + ({ CRITICAL: 4, HIGH: 3, MEDIUM: 2, LOW: 1 }[i.severity] || 0) * 10,
+        }).bindTooltip(incidentTip(i, approx), { direction: "top", offset: [dx, dy - PIN / 2] })
+          .on("click", () => { location.hash = `#/incident/${i.id}`; })
+          .on("keypress", (e) => { if (e.originalEvent.key === "Enter") location.hash = `#/incident/${i.id}`; })
+          .addTo(st.layer);
+        if (i.id === focusId && !st.focused) {
+          st.focused = true;
+          st.fitted = true;
+          st.map.setView([l.latitude, l.longitude], 15);
+          setTimeout(() => m.openTooltip(), 300);
+        }
+      });
+    }
+    if (!st.fitted && located.length) {
+      st.fitted = true;
+      st.map.fitBounds(L.latLngBounds(located.map((l) => [l.latitude, l.longitude])), { padding: [60, 60], maxZoom: 15 });
+    }
+  }
+
+  function renderList(locations, incidents, total) {
+    const hz = getHazardFilter();
+    const onMap = (i) => i.location_id && locations.some((l) => l.id === i.location_id && l.latitude !== null);
+    $("#list-title", root).innerHTML = String(html`Active incidents<span class="muted small" style="font-weight:400"> · ${incidents.length}${hz ? ` ${label(hz).toLowerCase()}` : ""}${total !== incidents.length ? ` of ${total}` : ""}</span>`);
+    $("#inc-list", root).innerHTML = String(incidents.length ? html`<ul class="map-list">${incidents.slice().sort(bySeverityThenTime).map((i) => html`<li>
+        <span class="inc-pin sm sev-${i.severity}${i.camera_id ? "" : " approx"}">${raw(hazardIcon(i.incident_type, 13))}</span>
+        <a href="#/incident/${i.id}">${incId(i.id)}</a><span>${label(i.incident_type)}</span>${severityBadge(i.severity)}${statusBadge(i.status)}
+        <span class="muted small">${i.location_name || "no location"}${i.location_name && !i.camera_id ? " (approximate)" : ""}</span>
+        ${onMap(i) ? html`<a class="small" href="#/map/${i.id}" data-focus="${i.id}">locate</a>` : html`<span class="muted small">not on map</span>`}</li>`)}</ul>`
+      : html`<div class="empty">${hz ? `No active ${label(hz).toLowerCase()} incidents.` : "No active incidents. Start a camera on Live Monitoring to run detection."}</div>`);
+  }
+
+  function renderLocations(locations, cameras) {
+    $("#loc-title", root).textContent = `Locations (${locations.length})`;
+    $("#loc-table", root).innerHTML = String(html`<table><thead><tr><th>Name</th><th>Cameras</th><th>Coordinates</th><th>Active</th></tr></thead><tbody>
+      ${locations.length ? locations.map((l) => {
+        const cams = cameras.filter((c) => c.location_id === l.id);
+        return html`<tr><td><b>${l.name}</b><div class="muted small">${l.address || ""}</div></td>
+          <td class="small">${cams.length ? cams.map((c) => html`<div>${camCode(c.id)} · ${c.name} <span class="muted">(${sourceTag(c)})</span></div>`) : html`<span class="muted">none</span>`}</td>
+          <td class="mono small">${l.latitude !== null ? `${l.latitude.toFixed(4)}, ${l.longitude.toFixed(4)}` : "—"}</td>
+          <td>${l.active_incidents ? html`<span class="badge bad">${l.active_incidents}</span>` : html`<span class="muted">0</span>`}</td></tr>`;
+      }) : html`<tr><td colspan="4" class="empty">No locations yet.</td></tr>`}</tbody></table>`);
+  }
+
+  // ------------------------------------------------------------ data loop
+  async function refresh() {
+    const hz = getHazardFilter();
+    const [locations, cameras, active] = await Promise.all([
+      api.locations(), api.cameras(), api.incidents({ active_only: true, page_size: 100 }),
+    ]);
+    const incidents = active.items.filter((i) => !hz || i.incident_type === hz);
+    const sig = JSON.stringify([hz, locations.map((l) => [l.id, l.latitude, l.longitude, l.name]),
+      cameras.map((c) => [c.id, c.location_id, c.name]),
+      incidents.map((i) => [i.id, i.severity, i.status, i.location_id, i.risk_score, i.last_detection_at])]);
+    if (sig === st.sig) return;
+    st.sig = sig;
+    draw(locations, cameras, incidents);
+    renderList(locations, incidents, active.items.length);
+    renderLocations(locations, cameras);
+    $("#map-sub", root).textContent = `${incidents.length} active incident(s)${hz ? ` · ${label(hz).toLowerCase()} only` : ""} · ${locations.length} location(s) · refreshes every 5 s`;
+  }
+
+  root.addEventListener("click", async (e) => {
+    if (e.target.closest("#add-loc")) {
       const d = await modalForm("Add location", html`
         <div class="field"><label>Name</label><input name="name" required maxlength="120"></div>
         <div class="field"><label>Address</label><input name="address" maxlength="255"></div>
@@ -56,9 +198,15 @@ export async function render(root) {
         await api.createLocation({ name: d.name, address: d.address || null,
           latitude: d.latitude === "" ? null : Number(d.latitude), longitude: d.longitude === "" ? null : Number(d.longitude) });
         toast("Location created", "success");
-        await load();
+        st.fitted = false;
+        st.sig = null;
+        await refresh();
       } catch (err) { errorToast(err); }
-    });
-  }
-  await load();
+    }
+  });
+
+  const unbindHz = bindHazardFilter(root, () => { st.sig = null; refresh().catch(errorToast); });
+  await refresh();
+  const t = setInterval(() => refresh().catch(() => {}), 5000);
+  return () => { clearInterval(t); unbindHz(); if (st.map) st.map.remove(); };
 }
