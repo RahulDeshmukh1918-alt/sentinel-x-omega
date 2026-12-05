@@ -287,11 +287,20 @@ parameters, not validated predictions**. To train a real model see [ml/README.md
 2. Use the **All hazards / Fire / Road accident** filter on the incident queue. The same choice
    applies on **Alerts** and the **Incident Map** (it is remembered in the browser). Filtering only
    changes what is shown.
-3. **Incident Map** (sidebar → System): a street map (OpenStreetMap; needs internet for the tiles)
-   with every location, its cameras, and each active incident at its camera's location — fire or
-   car icon, colour = severity, incident id (`INC-00001`) above the pin. Click an incident marker to
-   open it; incidents without coordinates are listed as *not on map*.
-4. **Cameras** → **Details** (or click a camera name on Live Monitoring or in a map popup) opens the
+3. **Incident Map** (sidebar → System): a full-height street map (OpenStreetMap; needs internet for
+   the tiles) with a side panel.
+   * **Active** view: each active incident at its camera's location — fire or car icon, colour =
+     severity, incident id (`INC-00001`) above the pin; uploads without a camera are drawn dashed
+     (*approximate*). Clicking a pin shows the incident in the side panel without leaving the map:
+     severity, status, risk, confidence, source, location, suggested department, the stored evidence
+     frame, and *Acknowledge* (operators) / *Open incident* / *Camera*. `#/map/<id>` opens it directly.
+   * **Cameras**: one marker per camera, coloured by state (monitoring / online / offline / not
+     started); clicking one shows its summary with *Start / Stop monitoring* and *Camera details*.
+     The *Cameras* checkbox hides them.
+   * **Last 7 / 30 days**: hotspots — one circle per location, sized by its number of incidents in
+     the period (all statuses) and coloured by the worst severity; clicking one lists them.
+   The hazard filter applies in every view. Incidents without coordinates are counted as *not on the map*.
+4. **Cameras** → **Details** (or click a camera name on Live Monitoring or on the map) opens the
    camera page: source, location and coordinates, monitoring state, which detector runs (with or
    without the accident classifier), the last analysed frame and the camera's incident history with
    *show on map* links.
@@ -381,7 +390,7 @@ Project guide: **Prof. Smita Chavan** · Department of Computer Engineering · 2
 | Video input (file, webcam, RTSP), frame extraction, preprocessing | Implemented |
 | Detector interface, YOLO wrapper with class verification | Implemented — **no trained weights yet** |
 | Demo detectors (fire colour, collision motion) | Implemented — **demonstration only** |
-| Incident map (OpenStreetMap, incidents at camera locations), hazard filters | Implemented — browser end-to-end run recorded in docs/testing |
+| Incident map (OpenStreetMap, incidents and cameras at their locations, side panel, 7/30-day hotspots), hazard filters | Implemented — browser end-to-end run recorded in docs/testing |
 | Confidence filter, temporal validation, duplicate prevention | Implemented, unit-tested |
 | Risk assessment, response recommendation | Implemented, unit-tested — **parameters not validated** |
 | Incident / alert / audit persistence, REST API, JWT auth, roles | Implemented — integration tests written; see execution record |

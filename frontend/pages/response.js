@@ -1,9 +1,9 @@
-// Response guide (design review slide 17): select an incident candidate, review the rule-based
+// Response guide (design review slide 17): select an incident, review the rule-based
 // recommendations, log a decision. Decisions are stored and audited; nothing is ever dispatched.
 import { api, session } from "../js/api.js";
 import { handleDecisionClick, recommendationList } from "../js/actions.js";
 import {
-  $, bySeverityThenTime, camCode, demoBadge, errorToast, fmtPct, fmtTime, html, incId, label, mount, place, relTime,
+  $, bySeverityThenTime, camCode, demoBadge, sourceName, errorToast, fmtPct, fmtTime, html, incId, label, mount, place, relTime,
   severityBadge, statusBadge,
 } from "../js/dashboard.js";
 
@@ -15,10 +15,10 @@ export async function render(root, { param, refreshSummary }) {
 
   mount(root, html`<div class="banner danger"><div><strong>Demo only · no dispatch</strong>Recommendations are prompts for a qualified person.
       Nothing is sent to emergency services or units; dispatch status is always <span class="mono">NOT DISPATCHED</span>.</div></div>
-    <div class="flow"><span class="step">Select candidate</span><span class="arrow">→</span><span class="step">Review suggestion</span>
+    <div class="flow"><span class="step">Select incident</span><span class="arrow">→</span><span class="step">Review suggestion</span>
       <span class="arrow">→</span><span class="step go">Log decision</span><span class="stop">no service contacted</span></div>
     <div class="grid split" style="grid-template-columns:minmax(0,1fr) minmax(0,1.35fr)">
-      <section class="card"><div class="card-head"><div><h2>Select incident candidate</h2><div class="muted small">Ordered by severity, most severe first</div></div>
+      <section class="card"><div class="card-head"><div><h2>Active incidents</h2><div class="muted small">Ordered by severity, most severe first</div></div>
           <div class="spacer"></div><label class="check"><input type="checkbox" id="r-all"> include closed</label></div>
         <div class="card-body"><div class="queue" id="r-cands"><div class="loading">Loading…</div></div></div></section>
       <div class="grid">
@@ -53,12 +53,12 @@ export async function render(root, { param, refreshSummary }) {
     $("#r-sel", root).innerHTML = String(html`<div class="card-head"><h2>${label(i.incident_type)} · ${i.severity.toLowerCase().replace(/^\w/, (c) => c.toUpperCase())}</h2>
         ${i.is_demo ? demoBadge() : ""}${statusBadge(i.status)}<div class="spacer"></div><a class="btn sm" href="#/incident/${i.id}">Open incident</a></div>
       <div class="card-body"><dl class="kv right">
-        <dt>Candidate</dt><dd class="mono">${incId(i.id)}</dd>
+        <dt>Incident</dt><dd class="mono">${incId(i.id)}</dd>
         <dt>Risk score</dt><dd>${i.risk_score === null ? "n/a (manual report)" : html`<span class="sev-text-${i.severity}">${Math.round(i.risk_score)} / 100</span>`}</dd>
         <dt>Peak confidence</dt><dd>${fmtPct(i.peak_confidence)}</dd>
-        <dt>Camera</dt><dd>${i.camera_id ? `${camCode(i.camera_id)} · ${i.camera_name}` : "—"}</dd>
+        <dt>Source</dt><dd>${sourceName(i)}</dd>
         <dt>Location</dt><dd>${i.location_name || "—"}</dd>
-        <dt>Suggested context</dt><dd>${depts.join(" + ") || "—"}</dd></dl>
+        <dt>Suggested departments</dt><dd>${depts.join(" + ") || "—"}</dd></dl>
         <p class="muted small" style="margin:10px 0 0">Recommendations come from a rule-based playbook (hazard × severity). Risk scores use prototype design parameters and are not validated predictions.</p></div>`);
     $("#r-recs", root).innerHTML = String(recommendationList(i, canOperate));
     const log = i.history.filter((h) => h.action.startsWith("RESPONSE_"));

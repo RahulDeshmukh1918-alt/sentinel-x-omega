@@ -3,7 +3,7 @@
 import { api, session } from "../js/api.js";
 import { evidenceFor, handleDecisionClick, handleLifecycleClick, lifecycleButtons, recommendationList } from "../js/actions.js";
 import {
-  camCode, demoBadge, errorToast, fmtPct, fmtTime, html, incId, label, mount, relTime, riskMeter, severityBadge,
+  camCode, demoBadge, sourceName, errorToast, fmtPct, fmtTime, html, incId, label, mount, relTime, riskMeter, severityBadge,
   statusBadge, toast,
 } from "../js/dashboard.js";
 
@@ -18,10 +18,10 @@ export async function render(root, { param, refreshSummary }) {
     inc = i;
     const ev = await evidenceFor(i);
     mount(root, html`<div class="btn-row"><a href="#/incidents">← Incidents</a><span class="muted">·</span><a href="#/monitoring">Live monitoring</a><span class="muted">·</span><a href="#/response/${i.id}">Response guide</a></div>
-      ${i.is_demo ? html`<div class="banner warn"><div><strong>Demo detection</strong>Produced by a demo heuristic (fire colour or collision motion), not a trained model. Treat it as a pipeline demonstration.</div></div>` : ""}
+      ${i.is_demo ? html`<div class="banner warn"><div><strong>Demo detection</strong>Found by a demo detector (fire colour or collision motion), not a trained model. Treat it as a pipeline demonstration.</div></div>` : ""}
       <section class="card"><div class="card-head">
         <h2 class="mono">${incId(i.id)}</h2><span>${label(i.incident_type)}</span>${severityBadge(i.severity)}${statusBadge(i.status)}${i.is_demo ? demoBadge() : ""}
-        <span class="badge outline">${i.source.replace("_", " ")}</span><div class="spacer"></div>
+        <span class="badge outline">${label(i.source)}</span><div class="spacer"></div>
         ${canOperate ? lifecycleButtons(i) : ""}</div>
         <div class="card-body grid cols-2">
           <dl class="kv">
@@ -32,9 +32,9 @@ export async function render(root, { param, refreshSummary }) {
             <dt>Recommended</dt><dd>${i.recommended_department || "—"}</dd>
           </dl>
           <dl class="kv">
-            <dt>Camera</dt><dd>${i.camera_id ? `${camCode(i.camera_id)} · ${i.camera_name}` : "—"}</dd>
+            <dt>Camera</dt><dd>${i.camera_id ? html`<a href="#/camera/${i.camera_id}">${camCode(i.camera_id)} · ${i.camera_name}</a>` : "— (not from a camera)"}</dd>
             <dt>Location</dt><dd>${i.location_name || "—"}</dd>
-            <dt>Source</dt><dd>${i.source_label || "—"}</dd>
+            <dt>Source</dt><dd>${sourceName(i)}</dd>
             <dt>First detected</dt><dd>${fmtTime(i.detection_timestamp)}</dd>
             <dt>Last detected</dt><dd>${fmtTime(i.last_detection_at)} <span class="muted">(${relTime(i.last_detection_at)})</span></dd>
           </dl>

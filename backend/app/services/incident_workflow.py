@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from backend.app.ai.postprocessor import TrackEvent
 from backend.app.core.enums import AlertType, LogStatus
+from backend.app.core.labels import change, incident_ref, label
 from backend.app.models import ResponseAction
 from backend.app.services.alert_service import AlertAgent
 from backend.app.services.audit_service import AuditAgent
@@ -59,9 +60,9 @@ class DatabaseIncidentSink:
                     persist_recommendations(session, incident, recommendations)
                     alerts.create_for_incident(
                         incident, AlertType.INCIDENT_CREATED,
-                        f"{risk.severity.value} {event.hazard_type.value} detected on {ctx.source_label}"
-                        f" (risk {risk.score:.0f}){demo}. Recommendation: {recommendations[0].department}."
-                        if recommendations else f"{event.hazard_type.value} detected{demo}",
+                        f"{label(risk.severity)} {label(event.hazard_type).lower()} detected on {ctx.source_label}"
+                        f" (risk {risk.score:.0f}){demo}. Suggested: {recommendations[0].department}."
+                        if recommendations else f"{label(event.hazard_type)} detected{demo}",
                     )
                 elif result.escalated:
                     self._escalate(session, incident, result.previous_severity, ctx)
@@ -71,7 +72,7 @@ class DatabaseIncidentSink:
             except Exception as exc:
                 session.rollback()
                 logger.exception("failed to persist confirmed event")
-                self._log_failure(f"could not persist {event.hazard_type.value} event: {exc}")
+                self._log_failure(f"could not save {label(event.hazard_type).lower()} event: {exc}")
                 return None
 
     def on_updated(self, ctx: SourceContext, event: TrackEvent, risk: RiskAssessment, incident_id: int) -> None:
@@ -93,8 +94,8 @@ class DatabaseIncidentSink:
         with _WRITE_LOCK, self.session_factory() as session:
             AuditAgent(session).record(
                 "EVENT_ENDED", "detection_service",
-                f"{event.hazard_type.value} no longer observed on {ctx.source_label} after {event.last_time_s:.1f}s "
-                "(incident stays open until an operator resolves it)",
+                f"{label(event.hazard_type)} no longer seen on {ctx.source_label} after {event.last_time_s:.1f}s "
+                "(the incident stays open until an operator resolves it)",
                 status=LogStatus.INFO, entity_type="incident", entity_id=incident_id)
             session.commit()
 
@@ -103,7 +104,7 @@ class DatabaseIncidentSink:
         persist_recommendations(session, incident, recs)
         AlertAgent(session).create_for_incident(
             incident, AlertType.SEVERITY_ESCALATED,
-            f"Incident #{incident.id} escalated {previous.value if previous else '?'} -> {incident.severity.value} "
+            f"{incident_ref(incident.id)} escalated {change(previous, incident.severity)} "
             f"on {ctx.source_label} (risk {incident.risk_score:.0f}).",
         )
 
