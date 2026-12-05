@@ -50,11 +50,13 @@ export const incId = (id) => `INC-${String(id).padStart(5, "0")}`;
 export const severityBadge = (s) => html`<span class="badge sev-${s}">${s}</span>`;
 export const demoBadge = () => html`<span class="badge demo" title="Produced by the colour-heuristic demo detector, not a trained model">Demo</span>`;
 export function statusBadge(s) {
-  const cls = { OPEN: "bad", ACKNOWLEDGED: "warn", IN_PROGRESS: "warn", RESOLVED: "ok", FALSE_ALARM: "outline",
+  const cls = { OPEN: "bad", ACKNOWLEDGED: "info", IN_PROGRESS: "warn", RESOLVED: "ok", FALSE_ALARM: "outline",
     ONLINE: "ok", OFFLINE: "outline", ERROR: "bad", UNKNOWN: "outline", RUNNING: "ok", QUEUED: "warn",
-    COMPLETED: "outline", STOPPED: "outline", FAILED: "bad", UNACKNOWLEDGED: "bad" }[s] || "outline";
+    COMPLETED: "outline", STOPPED: "outline", FAILED: "bad", UNACKNOWLEDGED: "bad",
+    RECOMMENDED: "info", ACCEPTED: "ok", DISMISSED: "outline" }[s] || "outline";
   const live = s === "RUNNING" || s === "OPEN" || s === "UNACKNOWLEDGED";
-  return html`<span class="badge ${cls}">${live ? raw('<span class="dot pulse"></span>') : ""}${String(s).replace(/_/g, " ")}</span>`;
+  const text = { FALSE_ALARM: "Dismissed", UNACKNOWLEDGED: "Active" }[s] || String(s).replace(/_/g, " ");
+  return html`<span class="badge ${cls}">${live ? raw('<span class="dot pulse"></span>') : ""}${text}</span>`;
 }
 export function riskMeter(score, severity) {
   if (score === null || score === undefined) return html`<span class="muted mono">n/a</span>`;
@@ -70,13 +72,26 @@ export function modelBadge(model) {
 export function modelBanner(model) {
   if (!model || model.model_status === "READY") return "";
   if (model.model_status === "DEMO_MODE") {
-    return html`<div class="banner warn"><div><strong>Demonstration mode</strong>
-      Detections come from a colour heuristic that flags fire-like regions only. It is not a validated hazard
-      detector; incidents it creates are tagged <b>Demo</b>. Supported: ${model.supported_hazards.join(", ")}.
-      Not supported without a trained model: ${model.unsupported_hazards.join(", ")}.</div></div>`;
+    return html`<div class="banner warn"><div><strong>Demo detector · simulation data</strong>
+      Detections come from a colour heuristic that flags fire-like regions only — not a trained hazard model.
+      Feeds show the real frames the pipeline analysed; the sample source is a computer-generated clip.
+      Incidents it creates are tagged <b>Demo</b>. No emergency service is contacted.</div></div>`;
   }
   return html`<div class="banner danger"><div><strong>Detection model not available</strong>${model.message}</div></div>`;
 }
+
+// ---------- small domain helpers ----------
+export const SEV_RANK = { CRITICAL: 4, HIGH: 3, MEDIUM: 2, LOW: 1 };
+export const ACTIVE = ["OPEN", "ACKNOWLEDGED", "IN_PROGRESS"];
+export const camCode = (id) => (id ? `CAM-${String(id).padStart(3, "0")}` : "—");
+export const bySeverityThenTime = (a, b) => (SEV_RANK[b.severity] - SEV_RANK[a.severity])
+  || (new Date(b.detection_timestamp) - new Date(a.detection_timestamp));
+export function timeHMS(iso) {
+  if (!iso) return "--:--:--";
+  return new Date(iso).toLocaleTimeString(undefined, { hour12: false });
+}
+export const actor = (entry) => entry.user_name || "system";
+export const place = (i) => i.location_name || i.camera_name || i.source_label || "unknown location";
 
 // ---------- charts (pure SVG, driven by API data) ----------
 export function columnChart(points, { height = 170, color = "var(--accent)" } = {}) {
@@ -99,6 +114,41 @@ export function columnChart(points, { height = 170, color = "var(--accent)" } = 
   }).join("");
   return raw(`<div class="chart"><svg viewBox="0 0 ${w} ${height}" role="img" aria-label="column chart">${grid}${bars}</svg></div>`);
 }
+/** Vertical columns with the value printed above each bar (category charts). */
+export function valueColumns(entries, { height = 300, color = "var(--accent)" } = {}) {
+  if (!entries.length) return html`<div class="empty">No data</div>`;
+  const w = 1000, pad = { l: 20, r: 20, t: 34, b: 38 };
+  const max = Math.max(1, ...entries.map(([, v]) => v || 0));
+  const bw = (w - pad.l - pad.r) / entries.length;
+  const ih = height - pad.t - pad.b;
+  const grid = [0.25, 0.5, 0.75, 1].map((f) => `<line x1="${pad.l}" x2="${w - pad.r}" y1="${pad.t + ih - f * ih}" y2="${pad.t + ih - f * ih}" stroke="var(--border)"/>`).join("");
+  const bars = entries.map(([k, v], i) => {
+    const h = ((v || 0) / max) * ih;
+    const x = pad.l + i * bw + bw * 0.2;
+    return `<rect x="${x}" y="${pad.t + ih - h}" width="${bw * 0.6}" height="${Math.max(h, v ? 1 : 0)}" fill="${color}"><title>${escapeHtml(label(k))}: ${v}</title></rect>
+      <text class="val" x="${x + bw * 0.3}" y="${pad.t + ih - h - 9}" text-anchor="middle">${v ?? 0}</text>
+      <text class="cat" x="${x + bw * 0.3}" y="${height - 10}" text-anchor="middle">${escapeHtml(label(k))}</text>`;
+  }).join("");
+  return raw(`<div class="chart"><svg viewBox="0 0 ${w} ${height}" role="img" aria-label="column chart">${grid}<line x1="${pad.l}" x2="${w - pad.r}" y1="${pad.t + ih}" y2="${pad.t + ih}" stroke="var(--border-strong)"/>${bars}</svg></div>`);
+}
+
+/** Ring chart: segments = [[label, value, colour], ...]; centre shows the total. */
+export function donut(segments, centreLabel = "total") {
+  const total = segments.reduce((a, [, v]) => a + (v || 0), 0);
+  const r = 52, c = 2 * Math.PI * r;
+  let offset = 0;
+  const arcs = total ? segments.filter(([, v]) => v).map(([k, v, col]) => {
+    const len = (v / total) * c;
+    const arc = `<circle r="${r}" cx="70" cy="70" fill="none" stroke="${col}" stroke-width="11" stroke-dasharray="${len} ${c - len}" stroke-dashoffset="${-offset}" transform="rotate(-90 70 70)"><title>${escapeHtml(k)}: ${v}</title></circle>`;
+    offset += len;
+    return arc;
+  }).join("") : "";
+  return raw(`<svg viewBox="0 0 140 140" role="img" aria-label="${escapeHtml(centreLabel)}: ${total}">
+    <circle r="${r}" cx="70" cy="70" fill="none" stroke="var(--panel-3)" stroke-width="11"/>${arcs}
+    <text x="70" y="72" text-anchor="middle" fill="var(--text)" font-size="26" font-weight="700">${total}</text>
+    <text x="70" y="90" text-anchor="middle" fill="var(--muted)" font-size="9" letter-spacing="2">${escapeHtml(centreLabel.toUpperCase())}</text></svg>`);
+}
+
 export function hbars(entries, colorFor = () => "var(--accent)", fmt = (v) => v) {
   const max = Math.max(1, ...entries.map(([, v]) => v || 0));
   return raw(entries.map(([k, v]) => `<div class="hbar"><span>${escapeHtml(label(k))}</span>

@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, Text
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from backend.app.core.enums import LogStatus
 from backend.app.models.base import Base, enum_column, utcnow
@@ -24,3 +24,10 @@ class SystemLog(Base):
     entity_type: Mapped[str | None] = mapped_column(String(32))
     entity_id: Mapped[int | None] = mapped_column(Integer)
     timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, index=True)
+
+    user = relationship("User", lazy="joined")
+
+    @property
+    def user_name(self) -> str | None:
+        """Actor shown in the audit trail; None means the system (pipeline, background job)."""
+        return self.user.name if self.user is not None else None

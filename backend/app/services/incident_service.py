@@ -9,11 +9,12 @@ from sqlalchemy.orm import Session, selectinload
 
 from backend.app.ai.postprocessor import TrackEvent
 from backend.app.core.enums import (
-    ACTIVE_INCIDENT_STATUSES, HazardType, IncidentSource, IncidentStatus, LogStatus, Severity,
+    ACTIVE_INCIDENT_STATUSES, HazardType, IncidentSource, IncidentStatus, LogStatus, ResponseActionStatus, Severity,
 )
-from backend.app.core.errors import AppError, bad_request, not_found
-from backend.app.models import Camera, Detection, Incident, Location
+from backend.app.core.errors import AppError, bad_request, conflict, not_found
+from backend.app.models import Camera, Detection, Incident, Location, ResponseAction
 from backend.app.models.base import as_utc, utcnow
+from backend.app.services.alert_service import AlertAgent
 from backend.app.services.audit_service import AuditAgent
 from backend.app.services.risk_service import RiskAssessment
 
@@ -26,6 +27,16 @@ ALLOWED_TRANSITIONS: dict[IncidentStatus, set[IncidentStatus]] = {
     IncidentStatus.RESOLVED: {IncidentStatus.OPEN},
     IncidentStatus.FALSE_ALARM: {IncidentStatus.OPEN},
 }
+
+# operator decisions on response recommendations; COMPLETED / DISMISSED are final
+RESPONSE_TRANSITIONS: dict[ResponseActionStatus, set[ResponseActionStatus]] = {
+    ResponseActionStatus.RECOMMENDED: {ResponseActionStatus.ACCEPTED, ResponseActionStatus.COMPLETED,
+                                       ResponseActionStatus.DISMISSED},
+    ResponseActionStatus.ACCEPTED: {ResponseActionStatus.COMPLETED, ResponseActionStatus.DISMISSED},
+    ResponseActionStatus.COMPLETED: set(),
+    ResponseActionStatus.DISMISSED: set(),
+}
+RESPONSE_OPEN_STATUSES = (ResponseActionStatus.RECOMMENDED, ResponseActionStatus.ACCEPTED)
 
 
 @dataclass
@@ -172,7 +183,8 @@ class IncidentManagementAgent:
         return incident
 
     def update(self, incident_id: int, *, user_id: int, status: IncidentStatus | None = None,
-               severity: Severity | None = None, description: str | None = None) -> Incident:
+               severity: Severity | None = None, description: str | None = None, note: str | None = None,
+               acknowledge_alerts: bool = False) -> Incident:
         incident = self.get(incident_id)
         changes = []
         if status is not None and status != incident.status:
@@ -190,10 +202,47 @@ class IncidentManagementAgent:
             incident.description = description
         if not changes:
             raise bad_request("NO_CHANGES", "request does not change the incident")
-        self.audit.record("INCIDENT_UPDATED", "incident_agent", "; ".join(changes), user_id=user_id,
+        message = "; ".join(changes)
+        if note and note.strip():
+            message += f"; reason: {note.strip()}"
+        self.audit.record("INCIDENT_UPDATED", "incident_agent", message, user_id=user_id,
                           entity_type="incident", entity_id=incident.id)
+        if acknowledge_alerts:
+            AlertAgent(self.session).acknowledge_open_for_incident(
+                incident.id, user_id, f"with incident status {incident.status.value}")
         self.session.commit()
         return incident
+
+    def decide_response(self, incident_id: int, action_id: int, *, user_id: int, decision: str,
+                        note: str | None = None) -> ResponseAction:
+        """Record an operator decision on a response recommendation (advisory only; nothing is dispatched)."""
+        self.get(incident_id)
+        action = self.session.get(ResponseAction, action_id)
+        if action is None or action.incident_id != incident_id:
+            raise not_found("response_action", action_id)
+        reason = f"; note: {note.strip()}" if note and note.strip() else ""
+        label = f"recommendation {action.id} ({action.priority.value} {action.recommended_department})"
+        if decision == "ESCALATED":
+            if action.status not in RESPONSE_OPEN_STATUSES:
+                raise conflict("RESPONSE_ALREADY_DECIDED",
+                               f"recommendation {action.id} is already {action.status.value}")
+            self.audit.record("RESPONSE_ESCALATED", "response_agent",
+                              f"{label} marked for second human review{reason}", status=LogStatus.WARNING,
+                              user_id=user_id, entity_type="incident", entity_id=incident_id)
+        else:
+            new = ResponseActionStatus(decision)
+            allowed = RESPONSE_TRANSITIONS[action.status]
+            if new not in allowed:
+                raise AppError(409, "INVALID_RESPONSE_TRANSITION",
+                               f"cannot change recommendation from {action.status.value} to {new.value}",
+                               {"allowed": sorted(s.value for s in allowed)})
+            self.audit.record(f"RESPONSE_{new.value}", "response_agent",
+                              f"{label}: {action.status.value} -> {new.value} (operator decision, "
+                              f"not dispatched){reason}", user_id=user_id, entity_type="incident",
+                              entity_id=incident_id)
+            action.status = new
+        self.session.commit()
+        return action
 
     def get(self, incident_id: int, *, with_relations: bool = False) -> Incident:
         if with_relations:

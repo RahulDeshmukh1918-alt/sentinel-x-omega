@@ -166,8 +166,12 @@ The dashboard is served by the backend — open **http://localhost:8000/** and s
 No build step is needed. To host it separately (e.g. `python -m http.server 5500` inside
 `frontend/`), add that origin to `CORS_ORIGINS` and set the API URL on the Settings page.
 
-Pages: Overview · Live monitoring · Cameras · Incidents · Incident detail · Alerts ·
-Locations (map) · Analytics · Settings (configuration + audit log).
+Pages (layout follows the design-review deck): Overview · Live Monitoring · Incidents ·
+Incident detail · Alerts (alert desk) · Cameras (camera network) · Response (response guide) ·
+Analytics · System Logs (audit trail) · Locations · Settings.
+
+If port 8000 is already used on your machine, start on another port, e.g.
+`uvicorn backend.app.main:app --port 8010`, and open http://localhost:8010/.
 
 ## 12. API documentation
 
@@ -180,7 +184,7 @@ curl examples: [docs/api/api.md](docs/api/api.md).
 | Auth | `POST /api/v1/auth/login`, `GET /api/v1/auth/me` |
 | Cameras | `GET/POST /api/v1/cameras`, `GET/PUT/DELETE /api/v1/cameras/{id}`, `GET/POST /api/v1/locations` |
 | Detection | `GET /detection/status`, `POST /detection/analyze`, `POST /detection/start`, `POST /detection/stop`, `GET /detection/jobs/{id}`, `GET /detection/jobs/{id}/snapshot` |
-| Incidents | `GET/POST /api/v1/incidents`, `GET/PATCH /api/v1/incidents/{id}` |
+| Incidents | `GET/POST /api/v1/incidents`, `GET/PATCH /api/v1/incidents/{id}`, `PATCH /incidents/{id}/response-actions/{action_id}`, `GET /incidents/{id}/evidence` |
 | Alerts | `GET /api/v1/alerts`, `PATCH /api/v1/alerts/{id}/acknowledge` |
 | Dashboard | `GET /api/v1/dashboard/summary` |
 | System | `GET /api/v1/system/config`, `GET /api/v1/system/logs` |
@@ -203,6 +207,8 @@ Tables: `users`, `locations`, `cameras`, `incidents`, `detections`, `alerts`,
 | `TEMPORAL_MIN_HITS` / `TEMPORAL_WINDOW_FRAMES` | 5 / 8 | confirmation rule |
 | `RISK_WEIGHT_*`, `HAZARD_SEVERITY_FACTORS`, `SEVERITY_BAND_*` | 0.4/0.3/0.3, see docs | risk model (design parameters) |
 | `INCIDENT_DEDUP_WINDOW_SECONDS` | 300 | merge window for repeated events |
+| `FILE_PLAYBACK_REALTIME` | `false` (`true` in `.env.example`) | pace file sources at their frame rate (dashboard demo) |
+| `EVIDENCE_DIR` | `data/evidence` | confirming frame stored per incident (git-ignored) |
 
 Risk score: `100 × (w_c·confidence + w_p·persistence + w_s·hazard factor)`, always 0–100;
 bands LOW ≤ 30 < MEDIUM ≤ 55 < HIGH ≤ 75 < CRITICAL. These are **prototype design
@@ -212,12 +218,26 @@ parameters, not validated predictions**. To train a real model see [ml/README.md
 
 **Dashboard demo**
 
-1. Complete steps 9–10 (including `seed_demo.py`).
-2. Open http://localhost:8000, sign in, note the yellow **Demo detector** badge.
-3. *Live monitoring* → **Start** on "Demo Feed - Synthetic". Within a few seconds (sample files are processed faster than real time) a FIRE incident
-   appears (tagged *Demo*), with a Fire Brigade recommendation and an alert.
-4. Open the incident, acknowledge the alert, set status to *Resolved*; watch Overview and
-   Analytics update. Or upload any short clip under *Analyse a video file*.
+1. Complete steps 9–10 (including `seed_demo.py`). Keep `FILE_PLAYBACK_REALTIME=true` from
+   `.env.example` so the 12-second sample plays at its own speed, like a live feed.
+2. Open http://localhost:8000 and sign in as an OPERATOR or ADMIN. The status bar shows
+   **System online · AI detection idle · Demo mode**; the sidebar shows **Simulation mode**.
+3. **Live Monitoring** → **Start** on CAM-001 "Demo Feed - Synthetic". The status bar switches to
+   *AI detection active* and the tile shows the analysed frames. The one-frame flash at 1 s is
+   ignored; the persistent orange blob from 3 s is confirmed as **one** FIRE incident (tagged
+   *Demo*). It appears in the incident queue as HIGH and escalates to CRITICAL as evidence builds.
+4. Select it in the queue: severity, risk score, confidence, camera, suggested department, the
+   **evidence frame** (the annotated frame that confirmed it) and the audit history are shown.
+   Click **Acknowledge** — the incident and its alerts are acknowledged and the audit history
+   records you as the actor.
+5. **Response** → Accept / Done / Reject / Escalate a recommendation; each decision is logged.
+   Nothing is dispatched.
+6. **Review** (incident detail) → **Resolve** with an outcome note.
+7. Run **Start** again (the previous incident is resolved, so a new one is created), then on
+   **Alerts** use **Dismiss** with a reason — the incident becomes a false alarm and the alert
+   desk counts *Dismissed*.
+8. Check **Overview**, **Analytics**, **Cameras** and **System Logs** — all update from the database.
+   Or upload any short clip under *Analyse a video file*.
 
 **Command-line demo (no server)**
 
@@ -285,7 +305,7 @@ Project guide: **Prof. Smita Chavan** · Department of Computer Engineering · 2
 | Confidence filter, temporal validation, duplicate prevention | Implemented, unit-tested |
 | Risk assessment, response recommendation | Implemented, unit-tested — **parameters not validated** |
 | Incident / alert / audit persistence, REST API, JWT auth, roles | Implemented — integration tests written; see execution record |
-| Dashboard (9 sections) wired to the API | Implemented — manual checklist in docs/testing |
+| Dashboard (11 pages, design-review layout) wired to the API; operator actions persisted and audited | Implemented — browser end-to-end run recorded in docs/testing |
 | External notifications / emergency dispatch | **Not implemented** (by design) |
 | Model accuracy evaluation | **Not done** — requires a trained model |
 

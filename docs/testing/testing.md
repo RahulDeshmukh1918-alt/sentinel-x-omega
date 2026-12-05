@@ -27,7 +27,8 @@ no real footage is needed. `BCRYPT_ROUNDS=4` is set for speed in tests only.
 | Temporal validation | `unit/test_postprocessor.py`, `unit/test_pipeline.py` |
 | Incident creation | `integration/test_incident_alert_services.py`, `integration/test_api_detection.py`, `system/test_end_to_end.py` |
 | Duplicate incident prevention | `unit/test_postprocessor.py` (track level), `integration/test_incident_alert_services.py`, `system/test_end_to_end.py` |
-| Alert acknowledgement | `integration/test_incident_alert_services.py`, `integration/test_api.py` |
+| Alert acknowledgement | `integration/test_incident_alert_services.py`, `integration/test_api.py`, `integration/test_operator_workflow.py` |
+| Dismiss with reason, response decisions, alert states, evidence frame, real-time file playback | `integration/test_operator_workflow.py` |
 | Database operations | `integration/test_database.py` |
 | API validation | `integration/test_api.py`, `integration/test_api_detection.py` |
 | Error handling / error envelope | `integration/test_api.py`, `unit/test_video_source.py` |
@@ -44,28 +45,29 @@ Recorded honestly; update this table whenever you run the suite.
 | Date | Environment | Command | Result |
 |---|---|---|---|
 | 2026-10-14 | Python 3.13, OpenCV 5.0, NumPy 2.5, Pydantic 2.13, pytest 9.1 — *FastAPI, SQLAlchemy and bcrypt could not be installed in that environment (no package-index access)* | `pytest` | **126 passed, 8 skipped.** Passed: all of `tests/unit` except the bcrypt tests, plus `tests/system/test_cli_demo.py`. Skipped (not run): `tests/integration/*`, `tests/system/test_end_to_end.py`, 3 bcrypt tests in `tests/unit/test_security.py`. |
+| 2026-12-06 | Linux, Python 3.14.4, FastAPI 0.165, SQLAlchemy 2.0.59, OpenCV 5.1, NumPy 2.5, bcrypt 5.1, pytest 9.2 | `pytest` | Baseline before dashboard work: **175 passed**. After: **182 passed, 0 skipped** (7 new tests in `integration/test_operator_workflow.py`). |
+| 2026-12-06 | same, headless Google Chrome via Playwright | browser end-to-end run (clean database, documented setup commands) | **28/28 checks passed**: login (wrong password rejected), Live Monitoring start → one FIRE incident (flash at 1 s suppressed, first evidence frame 75), evidence frame shown, Acknowledge / Response accept + escalate / Resolve with note / second run → new incident / Dismiss with reason — each verified in the SQLite file; Overview, Analytics, Cameras, System Logs; viewer has no controls and gets 403. Only browser console messages: the intentional wrong-password 401. |
 | | your machine | `pytest` | *run and record here* |
 
-The skipped integration and end-to-end tests have **not yet been executed** and
-must be run on a machine with `requirements.txt` installed before claiming the
-API/database layer is tested.
+The integration and end-to-end tests skipped on 2026-10-14 were executed on 2026-12-06 (see above).
 
 ## Not covered by automated tests
 
-* The browser dashboard (manual test checklist below).
+* The browser dashboard is not covered by `pytest`; it was exercised by a scripted browser run (above) and the manual checklist below.
 * Real webcams / RTSP cameras (only the unavailable-camera path is automated).
 * Model accuracy — no trained model exists yet (see `ml/README.md`).
 
 ## Manual dashboard checklist
 
 1. Sign in with the admin created by `create_admin.py`; wrong password shows an error.
-2. Overview shows five summary cards with real counts and the **Demo detector** badge.
-3. Live monitoring → **Start** on "Demo Feed - Synthetic" → job progresses, processed frame
-   appears with a DEMO banner, an incident link appears.
-4. Incidents → filters by hazard/severity/status/date change the table; pagination works.
-5. Incident detail → recommendations say "Advisory only · not dispatched"; status buttons
-   follow the allowed transitions; history shows audit entries.
-6. Alerts → acknowledge removes it from the unacknowledged list; the sidebar count drops.
-7. Cameras (admin) → add/edit/delete; an RTSP password never appears after saving.
-8. Viewer account → no edit/start/acknowledge buttons; API returns 403 if forced.
-9. Resize to phone width → sidebar becomes a horizontal menu, tables scroll horizontally.
+2. The status bar shows System online / AI detection idle / Demo mode; the sidebar shows Simulation mode and live counts.
+3. Live Monitoring → **Start** on CAM-001 → *AI detection active*, frames update, one FIRE incident appears in the
+   queue (HIGH → CRITICAL); the panel shows risk, confidence, evidence frame and audit history.
+4. Acknowledge / Dismiss (reason required) / Review work from the panel; the audit history names the operator.
+5. Response → Accept, Done, Reject, Escalate change the recommendation and appear in the decision log; dispatch
+   status stays NOT DISPATCHED.
+6. Incidents → filters by hazard/severity/status/date change the table; pagination works.
+7. Alerts → Active / Acknowledged / Dismissed views; the ring counts match; the sidebar count drops.
+8. Cameras (admin) → add/edit/delete; an RTSP password never appears after saving.
+9. Viewer account → no edit/start/acknowledge buttons; API returns 403 if forced.
+10. Resize to phone width → sidebar becomes a horizontal menu, panels stack.

@@ -26,3 +26,22 @@ class Alert(CreatedAtMixin, Base):
     acknowledged_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
 
     incident = relationship("Incident", back_populates="alerts")
+
+    # Read-only context from the parent incident, exposed in AlertOut.
+    @property
+    def incident_status(self):
+        return self.incident.status if self.incident is not None else None
+
+    @property
+    def incident_type(self):
+        return self.incident.incident_type if self.incident is not None else None
+
+    @property
+    def camera_name(self) -> str | None:
+        inc = self.incident
+        return inc.camera.name if inc is not None and inc.camera is not None else None
+
+    @property
+    def location_name(self) -> str | None:
+        inc = self.incident
+        return inc.location.name if inc is not None and inc.location is not None else None
