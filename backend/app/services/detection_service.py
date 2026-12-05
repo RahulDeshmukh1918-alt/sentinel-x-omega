@@ -87,6 +87,7 @@ class DetectionJob:
     location_id: int | None = None      # location for incidents of a camera-less upload
     confirm_collisions: bool = True     # False: accident classifier skipped for this job (demo camera)
     accident_classifier_used: bool = False  # set when the job starts: collisions confirmed by the classifier
+    current_clip: str | None = None     # playlist cameras: the clip being analysed
     evidence_saved: set = field(default_factory=set, repr=False)
     stop_event: threading.Event = field(default_factory=threading.Event, repr=False)
     snapshot_jpeg: bytes | None = field(default=None, repr=False)
@@ -111,6 +112,7 @@ class DetectionJob:
             "has_snapshot": self.snapshot_jpeg is not None,
             "hazards": list(self.hazards) if self.hazards else None, "location_id": self.location_id,
             "accident_classifier_used": self.accident_classifier_used,
+            "current_clip": self.current_clip,
         }
 
 
@@ -214,6 +216,7 @@ class DetectionJobManager:
 
         def on_progress(stats: PipelineStats, kept, frame_index: int, time_s: float) -> None:
             job.frames_processed, job.frames_read, job.video_time_s = stats.frames_processed, stats.frames_read, time_s
+            job.current_clip = source.clip_name
             job.incident_ids = list(stats.incident_ids)
             for d in kept:
                 job.recent_detections.append({

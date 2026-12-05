@@ -72,11 +72,11 @@ export async function render(root, { param }) {
         <span class="tag ${live && cam.source_type !== "FILE" ? "live" : ""}">${cam.source_type === "FILE" ? "Demo clip" : live ? "Live" : label(cam.status)}</span></div>
       <div class="feed-frame">${url ? html`<img alt="Latest frame analysed for ${cam.name}" src="${url}">`
         : html`<div class="no-signal">${live ? "WAITING FOR FIRST FRAME" : "NOT MONITORED"}<span class="muted small" style="letter-spacing:0">${cam.last_error || "Start monitoring to analyse this source"}</span></div>`}
-        ${job ? html`<span class="ov bl">${live ? "analysing" : job.status.toLowerCase()} · frame ${job.frames_read}${job.total_frames ? ` / ${job.total_frames}` : ""}</span>` : ""}
+        ${job ? html`<span class="ov bl">${live ? "analysing" : job.status.toLowerCase()} · frame ${job.frames_read}${job.total_frames ? ` / ${job.total_frames}` : ""}${job.current_clip && job.source_label !== job.current_clip ? ` · ${job.current_clip}` : ""}</span>` : ""}
         ${job && job.is_demo ? html`<span class="ov br">${job.accident_classifier_used ? "demo detector + classifier" : "demo detector"}</span>` : ""}</div>`);
 
     $("#cam-kv", root).innerHTML = String(html`
-      <dt>Source</dt><dd>${SOURCE_KIND[cam.source_type] || cam.source_type} <span class="mono small muted">${cam.source_display}</span></dd>
+      <dt>Source</dt><dd>${cam.source_type === "FILE" && cam.source_display.toLowerCase().endsWith(".m3u") ? "Recorded clips, played in turn" : SOURCE_KIND[cam.source_type] || cam.source_type} <span class="mono small muted">${cam.source_display}</span></dd>
       <dt>Location</dt><dd>${loc ? html`${loc.name}${loc.address ? html`<div class="muted small">${loc.address}</div>` : ""}
           ${loc.latitude !== null ? html`<div class="mono small">${loc.latitude.toFixed(5)}, ${loc.longitude.toFixed(5)}</div>` : html`<div class="muted small">no coordinates</div>`}`
         : html`<span class="muted">not assigned</span>`}</dd>

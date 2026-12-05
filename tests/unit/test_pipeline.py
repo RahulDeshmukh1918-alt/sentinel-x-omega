@@ -100,3 +100,28 @@ def test_annotate_frame_draws_demo_banner():
     img = np.zeros((100, 400, 3), np.uint8)
     out = annotate_frame(img, [Detection(HazardType.FIRE, 0.9, (10, 30, 60, 90), "x")], is_demo=True)
     assert out.any() and not img.any()  # original untouched
+
+
+def test_playlist_clip_change_ends_tracks_and_resets_detector(settings, sample_video, tmp_path):
+    """Two clips in a playlist are two scenes: each fire is its own event, and the detector's per-stream
+    state is rebuilt at the cut (nothing carries over from the previous clip)."""
+    import shutil
+
+    shutil.copy(sample_video, tmp_path / "one.mp4")
+    shutil.copy(sample_video, tmp_path / "two.mp4")
+    (tmp_path / "both.m3u").write_text("one.mp4\ntwo.mp4\n")
+
+    class CountingFire(DemoFireColorDetector):
+        streams = 0
+
+        def for_stream(self, *, confirm_collisions=True):
+            CountingFire.streams += 1
+            return self
+
+    sink = InMemoryIncidentSink()
+    with VideoSource(SourceType.FILE, str(tmp_path / "both.m3u")) as src:
+        stats = make_pipeline(settings, CountingFire()).run(src, sink, SourceContext(None, "playlist"))
+    assert CountingFire.streams == 2
+    assert stats.events_confirmed == 2 and stats.events_ended == 2
+    starts = sorted(inc["first_time_s"] for inc in sink.incidents.values())
+    assert 2.5 <= starts[0] <= 3.5 and 12.5 <= starts[1] <= 13.5   # second fire at 3 s into clip two

@@ -69,6 +69,10 @@ def test_validate_file(tmp_path):
         validate_source(SourceType.FILE, "clip.exe", sample_dir=tmp_path, allowed_ext=EXT)
     with pytest.raises(SourceValidationError):
         validate_source(SourceType.FILE, "../../clip.mp4", sample_dir=tmp_path, allowed_ext=EXT)
+    # FILE cameras may also play an .m3u playlist of clips (still confined to the sample folder)
+    assert validate_source(SourceType.FILE, "real_accidents.m3u", sample_dir=tmp_path, allowed_ext=EXT) == "real_accidents.m3u"
+    with pytest.raises(SourceValidationError):
+        validate_source(SourceType.FILE, "../list.m3u", sample_dir=tmp_path, allowed_ext=EXT)
 
 
 @pytest.mark.parametrize("name,expected", [

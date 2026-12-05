@@ -63,3 +63,45 @@ def test_frames_requires_open(sample_video):
 
 def test_display_name_masks_credentials():
     assert VideoSource(SourceType.RTSP, "rtsp://admin:pw@10.0.0.5/live").display_name == "rtsp://***@10.0.0.5/live"
+
+
+# ---------------------------------------------------------------- playlists (.m3u)
+def _clip(path, frames, fps=10.0, value=0):
+    import cv2
+    import numpy as np
+    out = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), fps, (64, 48))
+    for _ in range(frames):
+        out.write(np.full((48, 64, 3), value, np.uint8))
+    out.release()
+    return path
+
+
+def test_playlist_plays_clips_back_to_back(tmp_path):
+    _clip(tmp_path / "a.mp4", 20, fps=10.0)
+    _clip(tmp_path / "b.mp4", 10, fps=5.0, value=200)
+    (tmp_path / "pl.m3u").write_text("# two clips\na.mp4\n\nb.mp4\n")
+    with VideoSource(SourceType.FILE, str(tmp_path / "pl.m3u")) as src:
+        assert src.frame_count == 30
+        assert src.display_name == "pl.m3u"
+        seen = [(i, t, src.clip_name) for i, t, _ in src.frames(stride=5)]
+    assert [i for i, _, _ in seen] == [0, 5, 10, 15, 20, 25]          # indices continue across clips
+    assert [c for _, _, c in seen] == ["a.mp4"] * 4 + ["b.mp4"] * 2
+    assert seen[4][1] == pytest.approx(2.0)                            # b starts after a's 2 s
+    assert seen[5][1] == pytest.approx(3.0)                            # 5 frames at 5 fps later
+
+
+@pytest.mark.parametrize("content,code", [
+    ("../outside.mp4\n", "INVALID_VIDEO"),        # entries are confined to the playlist's folder
+    ("notes.txt\n", "INVALID_VIDEO"),             # only video files
+    ("missing.mp4\n", "SOURCE_NOT_FOUND"),
+    ("# nothing\n", "INVALID_VIDEO"),
+])
+def test_playlist_rejects_bad_entries(tmp_path, content, code):
+    sub = tmp_path / "videos"
+    sub.mkdir()
+    _clip(tmp_path / "outside.mp4", 3)
+    (sub / "notes.txt").write_text("x")
+    (sub / "pl.m3u").write_text(content)
+    with pytest.raises(VideoSourceError) as exc:
+        VideoSource(SourceType.FILE, str(sub / "pl.m3u")).open()
+    assert exc.value.code == code

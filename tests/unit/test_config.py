@@ -59,3 +59,16 @@ def test_public_view_has_no_secrets(settings):
     assert settings.jwt_secret_key not in flat
     assert "database_url" not in view
     assert view["external_dispatch"].startswith("NOT IMPLEMENTED")
+
+
+def test_camera_hazards_setting(tmp_path, sample_dir):
+    import pytest
+
+    from backend.app.core.enums import HazardType
+    from tests.conftest import make_settings
+    assert make_settings(tmp_path, sample_dir).camera_hazard_map == {"Highway Junction": [HazardType.ROAD_ACCIDENT]}
+    s = make_settings(tmp_path, sample_dir, camera_hazards="Gate=fire, smoke ; ;Lab=PERSON_FALL")
+    assert s.camera_hazard_map == {"Gate": [HazardType.FIRE, HazardType.SMOKE], "Lab": [HazardType.PERSON_FALL]}
+    for bad in ("Gate", "Gate=", "=FIRE", "Gate=LAVA"):
+        with pytest.raises(ValueError):
+            make_settings(tmp_path, sample_dir, camera_hazards=bad)

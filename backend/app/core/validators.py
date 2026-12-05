@@ -44,6 +44,9 @@ def safe_path_within(base_dir: Path, relative: str) -> Path:
     return resolved
 
 
+PLAYLIST_EXTENSIONS = {".m3u"}   # FILE cameras only: clips played back to back (see ai/video_source.py)
+
+
 def validate_source(source_type: SourceType, uri: str, *, sample_dir: Path, allowed_ext: list[str]) -> str:
     """Validate a camera source definition. Returns the normalised URI."""
     uri = uri.strip()
@@ -58,8 +61,9 @@ def validate_source(source_type: SourceType, uri: str, *, sample_dir: Path, allo
         return uri
     if source_type == SourceType.FILE:
         path = safe_path_within(sample_dir, uri)
-        if path.suffix.lower() not in allowed_ext:
-            raise SourceValidationError(f"unsupported video extension {path.suffix!r}; allowed: {allowed_ext}")
+        if path.suffix.lower() not in allowed_ext and path.suffix.lower() not in PLAYLIST_EXTENSIONS:
+            raise SourceValidationError(f"unsupported video extension {path.suffix!r}; "
+                                        f"allowed: {allowed_ext} or an .m3u playlist")
         return uri.replace("\\", "/")
     raise SourceValidationError(f"unsupported source type {source_type}")
 

@@ -205,10 +205,21 @@ class HazardPipeline:
         supported = detector.supported_hazards if hazards is None else detector.supported_hazards & set(hazards)
         ctx.is_demo_detector = detector.is_demo
 
+        clip = getattr(source, "clip_index", 0)
         for frame_index, time_s, frame in source.frames(cfg.frame_stride, cfg.max_frames):
             if stop_event is not None and stop_event.is_set():
                 stats.stopped_early = True
                 break
+            if getattr(source, "clip_index", 0) != clip:
+                # playlist moved to another clip (another scene): end the open tracks and start the
+                # motion history afresh, so nothing from the previous clip carries over
+                clip = source.clip_index
+                for event in validator.flush():
+                    self._handle(event, sink, ctx, stats, track_incident, track_last_hits)
+                validator = TemporalValidator(cfg.window_size, cfg.min_hits, cfg.end_after_missed, cfg.max_samples)
+                track_incident.clear()
+                track_last_hits.clear()
+                detector = self.detector.for_stream(confirm_collisions=confirm_collisions)
             pre = preprocess(frame, cfg.max_frame_width)
             raw = scale_detections(detector.detect(pre.image), pre.scale)
             kept = filter_detections(raw, cfg.thresholds, cfg.default_threshold, supported)

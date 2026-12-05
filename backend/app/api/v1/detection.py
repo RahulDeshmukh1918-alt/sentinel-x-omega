@@ -96,8 +96,8 @@ def start_detection(body: StartDetectionRequest, db: Session = Depends(get_db),
         except SourceValidationError as exc:
             raise AppError(422, "INVALID_CAMERA_SOURCE", str(exc))
     job = jobs.submit(kind="camera", source_type=cam.source_type, source_uri=uri, source_label=cam.name,
-                      camera_id=cam.id, hazards=body.hazards,
-                      confirm_collisions=cam.name not in settings.accident_classifier_skip_camera_names)
+                      camera_id=cam.id, hazards=body.hazards or settings.camera_hazard_map.get(cam.name),
+                      confirm_collisions=settings.confirms_collisions_for(cam.name, cam.source_type.value, cam.source_uri))
     return JobOut(**job.as_dict())
 
 

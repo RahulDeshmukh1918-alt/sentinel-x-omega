@@ -225,7 +225,7 @@ class _RejectEverything:
         return [0.0] * len(crops)
 
 
-def test_demo_camera_skips_accident_classifier_but_uploads_use_it(client, auth_headers, accident_clip, sample_dir):
+def test_synthetic_clip_camera_skips_accident_classifier_but_uploads_use_it(client, auth_headers, accident_clip, sample_dir):
     import shutil
 
     from tests.conftest import wait_for_job
@@ -233,17 +233,18 @@ def test_demo_camera_skips_accident_classifier_but_uploads_use_it(client, auth_h
     op, admin = auth_headers["OPERATOR"], auth_headers["ADMIN"]
     detector, _ = client.app.state.job_manager.provider.get()
     clf = detector.classifier = _RejectEverything()
-    shutil.copyfile(accident_clip, sample_dir / "junction_for_camera.mp4")
+    shutil.copyfile(accident_clip, sample_dir / "synthetic_accident_demo.mp4")   # in ACCIDENT_CLASSIFIER_SKIP_SOURCES
+    shutil.copyfile(accident_clip, sample_dir / "junction_for_camera.mp4")        # same footage, not listed
 
     # an upload goes through the classifier, which rejects the crash -> no incident
     res = _upload(client, op, accident_clip, hazard_type="ROAD_ACCIDENT")
     job = wait_for_job(client, op, res.json()["id"])
     assert job["accident_classifier_used"] is True and job["incident_ids"] == [] and clf.calls > 0
 
-    # the seeded demo camera name is in ACCIDENT_CLASSIFIER_SKIP_CAMERAS -> heuristic only -> incident
+    # a camera playing the computer-generated sample crash skips the classifier -> heuristic only -> incident
     calls_before = clf.calls
     cam = client.post(f"{API}/cameras", headers=admin, json={
-        "name": "Highway Junction", "source_type": "FILE", "source_uri": "junction_for_camera.mp4"}).json()
+        "name": "Highway Junction", "source_type": "FILE", "source_uri": "synthetic_accident_demo.mp4"}).json()
     res = client.post(f"{API}/detection/start", headers=op, json={"camera_id": cam["id"]})
     assert res.status_code == 202, res.text
     job = wait_for_job(client, op, res.json()["id"])
@@ -252,9 +253,33 @@ def test_demo_camera_skips_accident_classifier_but_uploads_use_it(client, auth_h
     inc = client.get(f"{API}/incidents/{job['incident_ids'][0]}", headers=op).json()
     assert inc["incident_type"] == "ROAD_ACCIDENT" and inc["camera_id"] == cam["id"]
 
-    # any other camera keeps the classifier
+    # any other source keeps the classifier (whatever the camera is called)
     other = client.post(f"{API}/cameras", headers=admin, json={
         "name": "Ring Road", "source_type": "FILE", "source_uri": "junction_for_camera.mp4"}).json()
     job = wait_for_job(client, op, client.post(f"{API}/detection/start", headers=op,
                                                json={"camera_id": other["id"]}).json()["id"])
     assert job["accident_classifier_used"] is True and job["incident_ids"] == []
+
+
+def test_camera_hazards_setting_limits_what_a_camera_reports(client, auth_headers, sample_video):
+    """CAMERA_HAZARDS (default "Highway Junction=ROAD_ACCIDENT"): started without a choice, that camera
+    reports only road accidents, so the fire-colour heuristic cannot raise a fire there. Others report all."""
+    from tests.conftest import wait_for_job
+
+    op, admin = auth_headers["OPERATOR"], auth_headers["ADMIN"]
+    junction = client.post(f"{API}/cameras", headers=admin, json={
+        "name": "Highway Junction", "source_type": "FILE", "source_uri": sample_video.name}).json()
+    job = wait_for_job(client, op, client.post(f"{API}/detection/start", headers=op,
+                                               json={"camera_id": junction["id"]}).json()["id"])
+    assert job["hazards"] == ["ROAD_ACCIDENT"] and job["incident_ids"] == []   # the clip only has a fire
+
+    # an explicit choice still wins
+    job = wait_for_job(client, op, client.post(f"{API}/detection/start", headers=op,
+                                               json={"camera_id": junction["id"], "hazards": ["FIRE"]}).json()["id"])
+    assert job["hazards"] == ["FIRE"] and len(job["incident_ids"]) == 1
+
+    other = client.post(f"{API}/cameras", headers=admin, json={
+        "name": "Main Gate", "source_type": "FILE", "source_uri": sample_video.name}).json()
+    job = wait_for_job(client, op, client.post(f"{API}/detection/start", headers=op,
+                                               json={"camera_id": other["id"]}).json()["id"])
+    assert job["hazards"] is None

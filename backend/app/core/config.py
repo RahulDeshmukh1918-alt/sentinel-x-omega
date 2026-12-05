@@ -60,6 +60,20 @@ _JSON_FIELDS = {"model_class_map", "hazard_severity_factors", "confidence_thresh
 _LIST_FIELDS = {"cors_origins", "allowed_video_extensions"}
 
 
+def _parse_camera_hazards(value: str) -> dict[str, list[HazardType]]:
+    """``"Highway Junction=ROAD_ACCIDENT; Gate=FIRE,SMOKE"`` -> ``{"Highway Junction": [ROAD_ACCIDENT], ...}``."""
+    out: dict[str, list[HazardType]] = {}
+    for entry in value.split(";"):
+        if not entry.strip():
+            continue
+        name, sep, hazards = entry.partition("=")
+        parsed = [HazardType(h.strip().upper()) for h in hazards.split(",") if h.strip()]
+        if not sep or not name.strip() or not parsed:
+            raise ValueError(f"CAMERA_HAZARDS entry {entry.strip()!r} must look like 'Camera name=HAZARD[,HAZARD]'")
+        out[name.strip()] = parsed
+    return out
+
+
 class Settings(BaseModel):
     # --- application -----------------------------------------------------
     app_name: str = "SENTINEL-X OMEGA"
@@ -86,9 +100,14 @@ class Settings(BaseModel):
     accident_classifier_path: str = "ml/models/accident_ann.h5"
     accident_densenet_path: str = "ml/models/densenet201_notop.h5"
     accident_classifier_threshold: float = Field(default=0.84, ge=0.0, le=1.0)
-    # Cameras (by name, comma-separated) monitored WITHOUT the classifier: the seeded demo camera plays a
-    # computer-generated clip that the classifier (trained on real CCTV) rejects.
-    accident_classifier_skip_cameras: str = "Highway Junction"
+    # Monitored WITHOUT the classifier: cameras by name, and FILE cameras playing one of these clips
+    # (comma-separated). The computer-generated sample crash is rejected by the classifier, which was
+    # trained on real CCTV, so it is skipped by default; real footage is always confirmed.
+    accident_classifier_skip_cameras: str = ""
+    accident_classifier_skip_sources: str = "synthetic_accident_demo.mp4"
+    # Hazards a camera checks when started without an explicit choice: "Camera name=HAZARD,HAZARD; Other=..."
+    # Highway Junction plays real road footage on which the demo fire-colour heuristic raises false fires.
+    camera_hazards: str = "Highway Junction=ROAD_ACCIDENT"
     model_class_map: dict[str, str] = Field(default_factory=lambda: dict(DEFAULT_CLASS_MAP))
     inference_device: str = "cpu"
     model_min_confidence: float = Field(default=0.10, ge=0.0, le=1.0)
@@ -165,6 +184,12 @@ class Settings(BaseModel):
                 raise ValueError(f"confidence threshold for {hazard} must be within 0..1")
         return v
 
+    @field_validator("camera_hazards")
+    @classmethod
+    def _check_camera_hazards(cls, v: str) -> str:
+        _parse_camera_hazards(v)  # raises ValueError on a malformed entry or unknown hazard
+        return v
+
     @field_validator("allowed_video_extensions")
     @classmethod
     def _normalise_ext(cls, v: list[str]) -> list[str]:
@@ -203,6 +228,20 @@ class Settings(BaseModel):
     @property
     def accident_classifier_skip_camera_names(self) -> set[str]:
         return {n.strip() for n in self.accident_classifier_skip_cameras.split(",") if n.strip()}
+
+    @property
+    def accident_classifier_skip_source_names(self) -> set[str]:
+        return {n.strip() for n in self.accident_classifier_skip_sources.split(",") if n.strip()}
+
+    @property
+    def camera_hazard_map(self) -> dict[str, list[HazardType]]:
+        return _parse_camera_hazards(self.camera_hazards)
+
+    def confirms_collisions_for(self, camera_name: str, source_type: str, source_uri: str) -> bool:
+        """Whether a camera's collisions go through the accident classifier (see the skip settings)."""
+        if camera_name in self.accident_classifier_skip_camera_names:
+            return False
+        return not (source_type == "FILE" and Path(source_uri).name in self.accident_classifier_skip_source_names)
 
     @property
     def accident_classifier_file(self) -> Path:

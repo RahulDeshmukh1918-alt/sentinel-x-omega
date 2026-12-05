@@ -151,6 +151,15 @@ def test_stream_can_opt_out_of_the_classifier():
 
 def test_skip_camera_setting_parses_names(tmp_path, sample_dir):
     from tests.conftest import make_settings
-    assert make_settings(tmp_path, sample_dir).accident_classifier_skip_camera_names == {"Highway Junction"}
+    assert make_settings(tmp_path, sample_dir).accident_classifier_skip_camera_names == set()
     s = make_settings(tmp_path, sample_dir, accident_classifier_skip_cameras=" A , B ,")
     assert s.accident_classifier_skip_camera_names == {"A", "B"}
+
+
+def test_classifier_skipped_only_for_listed_cameras_and_the_synthetic_clip(tmp_path, sample_dir):
+    from tests.conftest import make_settings
+    s = make_settings(tmp_path, sample_dir, accident_classifier_skip_cameras="Lab")
+    assert s.confirms_collisions_for("Highway Junction", "FILE", "real_accidents.m3u") is True
+    assert s.confirms_collisions_for("Highway Junction", "FILE", "synthetic_accident_demo.mp4") is False
+    assert s.confirms_collisions_for("Lab", "WEBCAM", "0") is False
+    assert s.confirms_collisions_for("Gate", "RTSP", "rtsp://cam/synthetic_accident_demo.mp4") is True
