@@ -39,7 +39,7 @@ function locationPopup(l, cams, incs) {
   return String(html`<div class="map-pop">
     <b>${l.name}</b><div class="muted small">${l.address || ""}</div>
     <div class="mono small" style="margin:4px 0">${l.latitude.toFixed(5)}, ${l.longitude.toFixed(5)}</div>
-    ${cams.length ? html`<div class="small">${cams.map((c) => html`<div>${camCode(c.id)} · ${c.name} <span class="badge outline">${sourceTag(c)}</span></div>`)}</div>`
+    ${cams.length ? html`<div class="small">${cams.map((c) => html`<div><a href="#/camera/${c.id}">${camCode(c.id)} · ${c.name}</a> <span class="badge outline">${sourceTag(c)}</span></div>`)}</div>`
       : html`<div class="muted small">No cameras at this location.</div>`}
     <div class="small" style="margin-top:4px">${incs.length ? `${incs.length} active incident(s) shown` : "No active incidents"}</div>
     <a class="small" target="_blank" rel="noopener noreferrer" href="https://www.openstreetmap.org/?mlat=${l.latitude}&mlon=${l.longitude}#map=17/${l.latitude}/${l.longitude}">Open in OpenStreetMap ↗</a>
@@ -123,24 +123,24 @@ export async function render(root, { param }) {
         const approx = !i.camera_id;
         const m = L.marker([l.latitude, l.longitude], {
           icon: L.divIcon({ className: "", iconSize: [PIN, PIN], iconAnchor: [PIN / 2 - dx, PIN / 2 - dy],
-            html: `<div class="inc-pin sev-${i.severity}${approx ? " approx" : ""}${i.id === focusId ? " focus" : ""}" data-inc="${i.id}">${hazardIcon(i.incident_type, 16)}</div>` }),
+            html: `<div class="inc-pin sev-${i.severity}${approx ? " approx" : ""}${i.id === focusId ? " focus" : ""}" data-inc="${i.id}">${hazardIcon(i.incident_type, 16)}<span class="inc-tag">${incId(i.id)}</span></div>` }),
           keyboard: true, title: `${incId(i.id)} ${label(i.incident_type)} ${i.severity}`, riseOnHover: true,
           zIndexOffset: 100 + ({ CRITICAL: 4, HIGH: 3, MEDIUM: 2, LOW: 1 }[i.severity] || 0) * 10,
-        }).bindTooltip(incidentTip(i, approx), { direction: "top", offset: [dx, dy - PIN / 2] })
+        }).bindTooltip(incidentTip(i, approx), { direction: "top", offset: [dx, dy - PIN / 2 - 15] })  // above the id tag
           .on("click", () => { location.hash = `#/incident/${i.id}`; })
           .on("keypress", (e) => { if (e.originalEvent.key === "Enter") location.hash = `#/incident/${i.id}`; })
           .addTo(st.layer);
         if (i.id === focusId && !st.focused) {
           st.focused = true;
           st.fitted = true;
-          st.map.setView([l.latitude, l.longitude], 15);
-          setTimeout(() => m.openTooltip(), 300);
+          st.map.setView([l.latitude, l.longitude], 15, { animate: false });
+          st.tipTimer = setTimeout(() => { if (st.map) m.openTooltip(); }, 300);
         }
       });
     }
     if (!st.fitted && located.length) {
       st.fitted = true;
-      st.map.fitBounds(L.latLngBounds(located.map((l) => [l.latitude, l.longitude])), { padding: [60, 60], maxZoom: 15 });
+      st.map.fitBounds(L.latLngBounds(located.map((l) => [l.latitude, l.longitude])), { padding: [60, 60], maxZoom: 15, animate: false });
     }
   }
 
@@ -208,5 +208,16 @@ export async function render(root, { param }) {
   const unbindHz = bindHazardFilter(root, () => { st.sig = null; refresh().catch(errorToast); });
   await refresh();
   const t = setInterval(() => refresh().catch(() => {}), 5000);
-  return () => { clearInterval(t); unbindHz(); if (st.map) st.map.remove(); };
+  return () => {
+    clearInterval(t); clearTimeout(st.tipTimer); unbindHz();
+    // Leaflet 1.9 finishes a zoom animation in a timer that reads the map panes; removing the map
+    // while a zoom is animating makes that timer fail ("_leaflet_pos" of undefined). The page is
+    // already detached here, so let a running zoom finish (zoomend) and remove the map after it.
+    if (st.map) {
+      const m = st.map;
+      st.map = null;
+      m.stop();
+      if (m._animatingZoom) m.once("zoomend", () => m.remove()); else m.remove();
+    }
+  };
 }

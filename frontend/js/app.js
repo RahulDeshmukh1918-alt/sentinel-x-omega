@@ -30,6 +30,7 @@ const ROUTES = [
   { path: "settings", title: "Settings", module: "../pages/settings.js" },
 ];
 const DETAIL_ROUTE = { path: "incident", title: "Incident detail", module: "../pages/incident-detail.js" };
+const CAMERA_ROUTE = { path: "camera", title: "Camera detail", module: "../pages/camera-detail.js" };
 
 const state = { cleanup: null, timer: null, summaryTimer: null, summary: null, renderSeq: 0 };
 
@@ -162,10 +163,11 @@ async function refreshSummary() {
 async function route() {
   if (!session.token) return renderLogin();
   const [, path = "overview", param] = (location.hash || "#/overview").split("/");
-  const def = path === "incident" ? DETAIL_ROUTE : ROUTES.find((r) => r.path === path) || ROUTES[0];
-  const activeRoute = path === "incident" ? "incidents" : def.path;
+  const def = path === "incident" ? DETAIL_ROUTE : path === "camera" ? CAMERA_ROUTE
+    : ROUTES.find((r) => r.path === path) || ROUTES[0];
+  const activeRoute = path === "incident" ? "incidents" : path === "camera" ? "cameras" : def.path;
   $$(".nav a").forEach((a) => a.classList.toggle("active", a.dataset.route === activeRoute));
-  const pageTitle = path === "incident" && param ? `Incident ${param}` : def.title;
+  const pageTitle = path === "incident" && param ? `Incident ${param}` : path === "camera" && param ? `Camera ${param}` : def.title;
   const title = $("#page-title");
   if (title) title.textContent = pageTitle;
   document.title = `${pageTitle} · SENTINEL-X OMEGA`;

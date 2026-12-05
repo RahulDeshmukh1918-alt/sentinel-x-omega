@@ -87,7 +87,7 @@ export async function render(root, { refreshSummary }) {
       const offline = c.status === "OFFLINE" || c.status === "ERROR";
       return html`<div class="feed">
         <div class="feed-box ${top ? `sev-${top.severity}` : "clear"}">
-          <div class="feed-head"><span>${camCode(c.id)} · ${c.location_name || c.name}</span><span class="tag ${live && c.source_type !== "FILE" ? "live" : ""}">${tag}</span></div>
+          <div class="feed-head"><a href="#/camera/${c.id}" title="Camera details">${camCode(c.id)} · ${c.name}${c.location_name ? ` — ${c.location_name}` : ""}</a><span class="tag ${live && c.source_type !== "FILE" ? "live" : ""}">${tag}</span></div>
           <div class="feed-frame">
           ${url ? html`<img alt="Latest frame analysed for ${c.name}" src="${url}">`
             : html`<div class="no-signal">${offline ? "NO SIGNAL" : "NOT MONITORED"}<span class="muted small" style="letter-spacing:0">${c.last_error || "Start monitoring to analyse this source"}</span></div>`}

@@ -223,12 +223,32 @@ def _centre(b) -> tuple[float, float]:
     return ((b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0)
 
 
+def aabb_proximity(a, b, tolerance: float = 0.05) -> bool:
+    """Axis-aligned bounding-box (AABB) collision-candidate test from the team's CCTVAccidentDetection
+    project (``proximityCheck``): two (x1, y1, x2, y2) boxes are candidates when they overlap, or when the
+    gap between them is below ``tolerance`` x the sum of their half-sizes on both axes.
+
+    This only says two objects are touching or very close; it is not evidence that they collided."""
+    half_w = (a[2] - a[0]) / 2.0 + (b[2] - b[0]) / 2.0
+    half_h = (a[3] - a[1]) / 2.0 + (b[3] - b[1]) / 2.0
+    (ax, ay), (bx, by) = _centre(a), _centre(b)
+    gap_x, gap_y = abs(ax - bx) - half_w, abs(ay - by) - half_h
+    return gap_x < tolerance * half_w and gap_y < tolerance * half_h
+
+
+def collision_pairs(boxes, tolerance: float = 0.05) -> list[tuple[int, int]]:
+    """Index pairs of all boxes that pass ``aabb_proximity`` (every pair of several vehicles is checked)."""
+    return [(i, j) for i in range(len(boxes)) for j in range(i + 1, len(boxes))
+            if aabb_proximity(boxes[i], boxes[j], tolerance)]
+
+
 class DemoCollisionHeuristic:
     """DEMO ONLY. Motion heuristic for a road collision, evaluated on the sampled frames of one stream.
 
     1. Background subtraction (MOG2) gives moving foreground blobs; blobs are matched to the
        previous frame's blobs to estimate their speed (pixels per sampled frame).
-    2. A blob that overlaps two previously separate, *moving* blobs is an impact candidate.
+    2. A blob that overlaps two previously separate, *moving* blobs whose predicted boxes pass the
+       AABB proximity test (``aabb_proximity``) is an impact candidate.
     3. The candidate is reported only while the merged blob stays put (centre moves less than
        ``stop_ratio`` x the pre-impact speed) and keeps its size. Vehicles that merge while
        passing each other keep moving or change shape, and are discarded.
@@ -241,8 +261,9 @@ class DemoCollisionHeuristic:
 
     def __init__(self, min_area_ratio: float = 0.002, min_speed_ratio: float = 0.012, stop_ratio: float = 0.25,
                  max_size_change: float = 0.2, warmup_frames: int = 3, learning_rate: float = 0.005,
-                 max_area_ratio: float = 0.2, global_change_ratio: float = 0.35):
+                 max_area_ratio: float = 0.2, global_change_ratio: float = 0.35, aabb_tolerance: float = 0.05):
         self.min_area_ratio = min_area_ratio
+        self.aabb_tolerance = aabb_tolerance
         self.min_speed_ratio = min_speed_ratio
         self.stop_ratio = stop_ratio
         self.max_size_change = max_size_change
@@ -299,7 +320,11 @@ class DemoCollisionHeuristic:
             else:
                 tracks.append({"box": b, "speed": max((t["speed"] for t in prev), default=0.0), "v": (0.0, 0.0)})
             moving = [t for t in prev if t["speed"] >= min_speed]
-            if len(moving) >= 2 and not any(_iou(b, i["box"]) > 0.3 for i in self._impacts):
+            # AABB stage: two of the moving objects must touch / nearly touch where they are expected now
+            predicted = [(t["box"][0] + t["v"][0], t["box"][1] + t["v"][1],
+                          t["box"][2] + t["v"][0], t["box"][3] + t["v"][1]) for t in moving]
+            if (len(moving) >= 2 and collision_pairs(predicted, self.aabb_tolerance)
+                    and not any(_iou(b, i["box"]) > 0.3 for i in self._impacts)):
                 self._impacts.append({"box": b, "pre_speed": max(t["speed"] for t in moving), "still": 0, "missing": 0})
         self._tracks = tracks
 

@@ -91,6 +91,7 @@ export const api = {
   logs: (query) => request("GET", "/system/logs", { query }),
 
   cameras: () => request("GET", "/cameras"),
+  camera: (id) => request("GET", `/cameras/${id}`),
   createCamera: (data) => request("POST", "/cameras", { body: data }),
   updateCamera: (id, data) => request("PUT", `/cameras/${id}`, { body: data }),
   deleteCamera: (id) => request("DELETE", `/cameras/${id}`),
