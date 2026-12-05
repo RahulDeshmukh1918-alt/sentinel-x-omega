@@ -119,8 +119,12 @@ export function modelBadge(model) {
 export function modelBanner(model) {
   if (!model || model.model_status === "READY") return "";
   if (model.model_status === "DEMO_MODE") {
+    const clf = model.accident_classifier;
+    const confirm = clf && clf.state === "ACTIVE"
+      ? html` Collision candidates must also be confirmed by the team accident classifier (DenseNet-201 + ANN, score ≥ ${clf.threshold}).`
+      : "";
     return html`<div class="banner warn"><div><strong>Demo detector · simulation data</strong>
-      Detections come from two demo heuristics — a colour heuristic for fire-like regions and a motion heuristic for vehicle collisions — not a trained hazard model.
+      Detections come from two demo heuristics — a colour heuristic for fire-like regions and a motion heuristic for vehicle collisions — not a trained hazard model.${confirm}
       Feeds show the real frames the pipeline analysed; the sample source is a computer-generated clip.
       Incidents it creates are tagged <b>Demo</b>. No emergency service is contacted.</div></div>`;
   }

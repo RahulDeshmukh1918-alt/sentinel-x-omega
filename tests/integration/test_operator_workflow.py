@@ -211,3 +211,50 @@ def test_suggested_department_is_most_urgent_recommendation(client, auth_headers
     assert inc["recommended_department"] == "Ambulance / EMS"  # the playbook's primary, not the last one stored
     listed = client.get(f"{API}/incidents", headers=op).json()["items"]
     assert next(i for i in listed if i["id"] == inc["id"])["recommended_department"] == "Ambulance / EMS"
+
+
+class _RejectEverything:
+    """Stand-in for the team accident classifier that rejects every collision candidate."""
+    threshold = 0.84
+
+    def __init__(self):
+        self.calls = 0
+
+    def score(self, crops):
+        self.calls += 1
+        return [0.0] * len(crops)
+
+
+def test_demo_camera_skips_accident_classifier_but_uploads_use_it(client, auth_headers, accident_clip, sample_dir):
+    import shutil
+
+    from tests.conftest import wait_for_job
+
+    op, admin = auth_headers["OPERATOR"], auth_headers["ADMIN"]
+    detector, _ = client.app.state.job_manager.provider.get()
+    clf = detector.classifier = _RejectEverything()
+    shutil.copyfile(accident_clip, sample_dir / "junction_for_camera.mp4")
+
+    # an upload goes through the classifier, which rejects the crash -> no incident
+    res = _upload(client, op, accident_clip, hazard_type="ROAD_ACCIDENT")
+    job = wait_for_job(client, op, res.json()["id"])
+    assert job["accident_classifier_used"] is True and job["incident_ids"] == [] and clf.calls > 0
+
+    # the seeded demo camera name is in ACCIDENT_CLASSIFIER_SKIP_CAMERAS -> heuristic only -> incident
+    calls_before = clf.calls
+    cam = client.post(f"{API}/cameras", headers=admin, json={
+        "name": "Highway Junction", "source_type": "FILE", "source_uri": "junction_for_camera.mp4"}).json()
+    res = client.post(f"{API}/detection/start", headers=op, json={"camera_id": cam["id"]})
+    assert res.status_code == 202, res.text
+    job = wait_for_job(client, op, res.json()["id"])
+    assert job["accident_classifier_used"] is False and clf.calls == calls_before
+    assert len(job["incident_ids"]) == 1
+    inc = client.get(f"{API}/incidents/{job['incident_ids'][0]}", headers=op).json()
+    assert inc["incident_type"] == "ROAD_ACCIDENT" and inc["camera_id"] == cam["id"]
+
+    # any other camera keeps the classifier
+    other = client.post(f"{API}/cameras", headers=admin, json={
+        "name": "Ring Road", "source_type": "FILE", "source_uri": "junction_for_camera.mp4"}).json()
+    job = wait_for_job(client, op, client.post(f"{API}/detection/start", headers=op,
+                                               json={"camera_id": other["id"]}).json()["id"])
+    assert job["accident_classifier_used"] is True and job["incident_ids"] == []

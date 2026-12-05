@@ -81,6 +81,14 @@ class Settings(BaseModel):
     # --- detection model ---------------------------------------------------
     detector_mode: Literal["auto", "yolo", "demo"] = "auto"
     model_weights_path: str = "ml/models/hazard_yolo.pt"
+    # Team accident classifier (second stage for demo road-accident candidates); see accident_classifier.py.
+    accident_classifier: Literal["auto", "off"] = "auto"   # auto = use it when tensorflow + both files exist
+    accident_classifier_path: str = "ml/models/accident_ann.h5"
+    accident_densenet_path: str = "ml/models/densenet201_notop.h5"
+    accident_classifier_threshold: float = Field(default=0.84, ge=0.0, le=1.0)
+    # Cameras (by name, comma-separated) monitored WITHOUT the classifier: the seeded demo camera plays a
+    # computer-generated clip that the classifier (trained on real CCTV) rejects.
+    accident_classifier_skip_cameras: str = "Highway Junction"
     model_class_map: dict[str, str] = Field(default_factory=lambda: dict(DEFAULT_CLASS_MAP))
     inference_device: str = "cpu"
     model_min_confidence: float = Field(default=0.10, ge=0.0, le=1.0)
@@ -191,6 +199,18 @@ class Settings(BaseModel):
     @property
     def evidence_path(self) -> Path:
         return self.resolve_path(self.evidence_dir)
+
+    @property
+    def accident_classifier_skip_camera_names(self) -> set[str]:
+        return {n.strip() for n in self.accident_classifier_skip_cameras.split(",") if n.strip()}
+
+    @property
+    def accident_classifier_file(self) -> Path:
+        return self.resolve_path(self.accident_classifier_path)
+
+    @property
+    def accident_densenet_file(self) -> Path:
+        return self.resolve_path(self.accident_densenet_path)
 
     @property
     def weights_path(self) -> Path:

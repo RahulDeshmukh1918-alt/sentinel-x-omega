@@ -35,6 +35,8 @@ def make_settings(tmp_path: Path, sample_dir: Path, **overrides) -> Settings:
         "JWT_SECRET_KEY": "test-secret-key-0123456789abcdef0123456789",
         "DETECTOR_MODE": "demo",
         "MODEL_WEIGHTS_PATH": str(tmp_path / "missing_weights.pt"),
+        # deterministic: never pick up locally installed model files (classifier tests opt in)
+        "ACCIDENT_CLASSIFIER": "off",
         "DATABASE_URL": f"sqlite:///{(tmp_path / 'test.db').as_posix()}",
         "SAMPLE_VIDEO_DIR": str(sample_dir),
         "UPLOAD_DIR": str(tmp_path / "uploads"),

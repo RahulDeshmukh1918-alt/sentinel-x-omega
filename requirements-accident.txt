@@ -1,0 +1,4 @@
+# Optional: the team road-accident classifier (TensorFlow/Keras 3 + DenseNet-201). Large download.
+# Then: python scripts/setup/fetch_accident_classifier.py
+-r requirements.txt
+tensorflow>=2.16

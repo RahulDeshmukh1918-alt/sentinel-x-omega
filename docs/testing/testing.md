@@ -57,6 +57,23 @@ Recorded honestly; update this table whenever you run the suite.
 
 The integration and end-to-end tests skipped on 2026-10-14 were executed on 2026-12-06 (see above).
 
+### Team accident classifier (2026-12-06)
+
+* `tests/unit/test_accident_classifier.py` (11 tests): confirm/reject logic, per-frame cap and score
+  reuse, crop margin and model input format (stand-in scorer); the real model loads, scores
+  deterministically and rejects the synthetic crash (skipped when TensorFlow or the model files are
+  missing). Other tests set `ACCIDENT_CLASSIFIER=off` so results do not depend on local model files.
+* Per-camera opt-out: `test_demo_camera_skips_accident_classifier_but_uploads_use_it` (a classifier that
+  rejects everything: upload and another camera give no incident, `Highway Junction` gives one) and
+  two unit tests for the stream switch and the setting.
+* Full suite: **203 passed** with the classifier installed.
+* Incidents per clip through the real pipeline (road accident only), heuristic alone → with classifier:
+  synthetic crash 4.0 s → none; V4 1.0 s → 1.8 s; V7 5.5 s → 6.5 s; V10 1.3 s → 8.7 s; V1, V5, V6, V11,
+  V12, P3 → none; V2, V3, V9 none → none; no-accident FP1 (2 incidents) and FP2 (2) → none.
+* Live server on port 8010: status shows `accident_classifier.state = ACTIVE`; uploading the synthetic
+  clip created no incident, uploading V7 created a demo incident with label
+  `motion+team_classifier:accident`, score 0.886.
+
 ## Not covered by automated tests
 
 * The browser dashboard is not covered by `pytest`; it was exercised by a scripted browser run (above) and the manual checklist below.

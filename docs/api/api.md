@@ -89,6 +89,14 @@ With no trained model (`DETECTOR_MODE=auto` or `demo`), `/detection/status` repo
 heuristic for vehicle collisions (two moving blobs merge and then stay stopped). Both are labelled
 demonstrations; incidents they create have `source: DEMO_HEURISTIC` and `is_demo: true`.
 
+`model.accident_classifier` describes the optional second stage for collisions (the team
+CCTVAccidentDetection classifier): `{"state": "ACTIVE" | "OFF" | "UNAVAILABLE", "threshold": 0.84,
+"message": "...", "source": "..."}` (`null` when a trained model is in use). When `ACTIVE`, a collision
+candidate becomes a detection only if the classifier scores its crop ≥ `threshold`; the detection's
+`confidence` is that score and its `raw_label` is `motion+team_classifier:accident`. Cameras named in
+`ACCIDENT_CLASSIFIER_SKIP_CAMERAS` (default: the seeded `Highway Junction` demo camera) run without it;
+the job object's `accident_classifier_used` says whether a job used it.
+
 ### Job object
 
 ```json

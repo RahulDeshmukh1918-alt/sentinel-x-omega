@@ -42,6 +42,7 @@ class JobOut(BaseModel):
     has_snapshot: bool
     hazards: list[HazardType] | None = None
     location_id: int | None = None
+    accident_classifier_used: bool = False
 
 
 class DetectionStatusOut(BaseModel):

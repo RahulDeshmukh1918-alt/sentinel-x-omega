@@ -192,14 +192,16 @@ class HazardPipeline:
             on_progress: ProgressCallback | None = None,
             on_snapshot: SnapshotCallback | None = None,
             snapshot_every: int = 3,
-            hazards: set[HazardType] | None = None) -> PipelineStats:
-        """``hazards`` restricts which supported hazards are reported (None = all the detector supports)."""
+            hazards: set[HazardType] | None = None, confirm_collisions: bool = True) -> PipelineStats:
+        """``hazards`` restricts which supported hazards are reported (None = all the detector supports).
+        ``confirm_collisions=False`` runs without the accident classifier (see ``BaseDetector.for_stream``)."""
         cfg = self.config
         validator = TemporalValidator(cfg.window_size, cfg.min_hits, cfg.end_after_missed, cfg.max_samples)
         stats = PipelineStats()
         track_incident: dict[int, int] = {}
         track_last_hits: dict[int, int] = {}
-        detector = self.detector.for_stream()  # per-stream state (motion history) never leaks between jobs
+        # per-stream state (motion history) never leaks between jobs
+        detector = self.detector.for_stream(confirm_collisions=confirm_collisions)
         supported = detector.supported_hazards if hazards is None else detector.supported_hazards & set(hazards)
         ctx.is_demo_detector = detector.is_demo
 

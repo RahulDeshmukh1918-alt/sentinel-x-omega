@@ -17,6 +17,7 @@ from pathlib import Path
 
 import cv2
 
+from backend.app.ai.accident_classifier import load_classifier
 from backend.app.ai.detector import BaseDetector, DetectorInfo, build_detector
 from backend.app.ai.video_source import VideoSource, VideoSourceError
 from backend.app.core.config import Settings
@@ -47,8 +48,15 @@ class DetectorProvider:
         with self._lock:
             if self._info is None:
                 s = self.settings
+                classifier, clf_status = None, None
+                demo_path = s.detector_mode == "demo" or (s.detector_mode == "auto" and not s.weights_path.is_file())
+                if demo_path:  # only the demo detectors use it; a trained model replaces them
+                    classifier, clf_status = load_classifier(s.accident_classifier, s.accident_classifier_file,
+                                                             s.accident_densenet_file, s.accident_classifier_threshold)
+                    logger.info("accident classifier: %s (%s)", clf_status.state, clf_status.message)
                 self._detector, self._info = build_detector(
-                    s.detector_mode, s.weights_path, s.model_class_map, s.inference_device, s.model_min_confidence)
+                    s.detector_mode, s.weights_path, s.model_class_map, s.inference_device, s.model_min_confidence,
+                    accident_classifier=classifier, classifier_status=clf_status)
                 logger.info("detector resolved: %s (%s)", self._info.status.value, self._info.message)
             return self._detector, self._info
 
@@ -77,6 +85,8 @@ class DetectionJob:
     delete_source_after: bool = False
     hazards: list[str] | None = None    # hazards this job reports (None = everything the detector supports)
     location_id: int | None = None      # location for incidents of a camera-less upload
+    confirm_collisions: bool = True     # False: accident classifier skipped for this job (demo camera)
+    accident_classifier_used: bool = False  # set when the job starts: collisions confirmed by the classifier
     evidence_saved: set = field(default_factory=set, repr=False)
     stop_event: threading.Event = field(default_factory=threading.Event, repr=False)
     snapshot_jpeg: bytes | None = field(default=None, repr=False)
@@ -100,6 +110,7 @@ class DetectionJob:
             "error_code": self.error_code, "error_message": self.error_message,
             "has_snapshot": self.snapshot_jpeg is not None,
             "hazards": list(self.hazards) if self.hazards else None, "location_id": self.location_id,
+            "accident_classifier_used": self.accident_classifier_used,
         }
 
 
@@ -129,7 +140,8 @@ class DetectionJobManager:
     # ------------------------------------------------------------------ control
     def submit(self, *, kind: str, source_type: SourceType, source_uri: str, source_label: str,
                camera_id: int | None = None, delete_source_after: bool = False,
-               hazards: list[HazardType] | None = None, location_id: int | None = None) -> DetectionJob:
+               hazards: list[HazardType] | None = None, location_id: int | None = None,
+               confirm_collisions: bool = True) -> DetectionJob:
         detector, info = self.provider.get()
         if detector is None:
             raise AppError(503, "MODEL_NOT_AVAILABLE", info.message, {"model_status": info.status.value})
@@ -150,7 +162,8 @@ class DetectionJobManager:
                                source_label=source_label, camera_id=camera_id, is_demo=detector.is_demo,
                                delete_source_after=delete_source_after,
                                hazards=sorted(h.value for h in hazards) if hazards else None,
-                               location_id=location_id)
+                               location_id=location_id, confirm_collisions=confirm_collisions,
+                               accident_classifier_used=confirm_collisions and detector.confirms_collisions)
             self._jobs[job.id] = job
             self._trim_history()
         job.thread = threading.Thread(target=self._run, args=(job, detector), name=f"detect-{job.id}", daemon=True)
@@ -185,7 +198,10 @@ class DetectionJobManager:
         self._audit(session_factory, "DETECTION_STARTED",
                     f"job {job.id} started on {job.source_label} using {detector.name}"
                     + (f" for {', '.join(job.hazards)}" if job.hazards else "")
-                    + (" (DEMO MODE)" if detector.is_demo else ""), camera_id=job.camera_id)
+                    + (" (DEMO MODE)" if detector.is_demo else "")
+                    + (" without the accident classifier (demo camera)"
+                       if detector.confirms_collisions and not job.confirm_collisions else ""),
+                    camera_id=job.camera_id)
 
         pipeline = HazardPipeline(detector, RiskAssessmentAgent(RiskConfig.from_settings(s)),
                                   ResponseRecommendationAgent(), PipelineConfig.from_settings(s))
@@ -230,7 +246,8 @@ class DetectionJobManager:
             self._set_camera_status(session_factory, job.camera_id, CameraStatus.ONLINE, None)
             stats = pipeline.run(source, sink, ctx, stop_event=job.stop_event, on_progress=on_progress,
                                  on_snapshot=on_snapshot, snapshot_every=s.snapshot_every_n_processed,
-                                 hazards={HazardType(h) for h in job.hazards} if job.hazards else None)
+                                 hazards={HazardType(h) for h in job.hazards} if job.hazards else None,
+                                 confirm_collisions=job.confirm_collisions)
             job.incident_ids = list(stats.incident_ids)
             job.status = JobStatus.STOPPED if stats.stopped_early else JobStatus.COMPLETED
             self._audit(session_factory, "DETECTION_FINISHED",
