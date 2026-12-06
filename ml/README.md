@@ -4,7 +4,7 @@
 |---|---|
 | `training/` | Dataset definition (`hazard_dataset.yaml`) and fine-tuning script |
 | `evaluation/` | Evaluation script; measured results are written to `evaluation/results/` |
-| `models/` | Put trained weights here (`hazard_yolo.pt`). Weights are git-ignored |
+| `models/` | Put trained weights here (`hazard_yolo.pt`). Also holds the optional team accident classifier (`accident_ann.h5`, `densenet201_notop.h5`, fetched by `scripts/setup/fetch_accident_classifier.py`). Weights are git-ignored |
 | `datasets/` | Local datasets (git-ignored; create it yourself) |
 
 ## Status
