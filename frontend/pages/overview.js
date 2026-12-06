@@ -170,7 +170,7 @@ export async function render(root, ctx = {}) {
         lm.impl = g; lm.kind = "google"; mapReady = true; $("#dmap", root).__gmap = g.map; drawMap(); return;
       } catch (e) { await failed(e.message); return; }
     }
-    await startOsm("Showing OpenStreetMap: no Google Maps key is configured (GOOGLE_MAPS_API_KEY). See README → Google Maps setup.");
+    await startOsm(cfg.mode === "osm" ? "" : "Showing OpenStreetMap: no Google Maps key is configured (GOOGLE_MAPS_API_KEY). See README → Google Maps setup.");
   })().catch((e) => note(`Map library unavailable (${e.message}).`));
   $("#legend", root).innerHTML = legendHtml();
   function drawMap() {

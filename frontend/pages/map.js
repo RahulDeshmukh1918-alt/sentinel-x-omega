@@ -7,6 +7,7 @@
 // Clicking a pin, camera or hotspot shows it in the side panel without leaving the map. Everything comes
 // from the API and refreshes every 5 s. Street tiles need internet; markers are placed by stored coordinates.
 import { addBaseLayers, addMapTools, PUNE, reportIncidentDialog } from "../js/mapkit.js";
+import { GoogleLiveMap } from "../js/gmap.js";
 import { api, session } from "../js/api.js";
 import {
   $, ACTIVE, FILTER_HAZARDS, bindHazardFilter, bySeverityThenTime, camCode, errorToast, escapeHtml, fmtPct, fmtTime,
@@ -76,7 +77,7 @@ export async function render(root, { param }) {
   const canOperate = session.hasRole("OPERATOR");
   const focusId = Number(param) || null;
   const st = {
-    map: null, incLayer: null, camLayer: null, locLayer: null, fitted: false, sig: null, tileErrors: 0, tileOk: 0,
+    map: null, gm: null, incLayer: null, camLayer: null, locLayer: null, fitted: false, sig: null, tileErrors: 0, tileOk: 0,
     view: focusId ? "active" : (localStorage.getItem(VIEW_KEY) || "active"),
     showCams: localStorage.getItem(CAM_KEY) !== "off",
     sel: focusId ? { kind: "incident", id: focusId } : null, centred: false,
@@ -109,6 +110,33 @@ export async function render(root, { param }) {
       <div class="card-body flush table-wrap" id="loc-table"></div></section>`);
 
   // ------------------------------------------------------------ map
+  // Same provider rules as the Overview map: Google (GOOGLE_MAPS_API_KEY) is used when configured; with MAP_PROVIDER=google
+  // a missing/rejected key shows an error here instead of OpenStreetMap; MAP_PROVIDER=auto falls back to labelled OSM.
+  const host = $("#leaflet-map", root), noteEl = $("#map-note", root);
+  const mapFail = (msg) => { host.innerHTML = `<div class="map-fail" role="alert"><b>Google Maps is unavailable</b><span>${escapeHtml(msg)}</span></div>`; noteEl.hidden = true; };
+  const setNote = (msg) => { noteEl.hidden = !msg; noteEl.textContent = msg || ""; };
+  let cfg = { provider: "osm" };
+  try { cfg = await api.mapConfig(); } catch { /* backend unreachable: the data load below reports it */ }
+  let useOsm = true;
+  if (cfg.provider === "google") {
+    useOsm = false;
+    const failed = (msg) => { if (cfg.strict) { mapFail(msg); } else { useOsm = true; setNote(`Google Maps could not be used: ${msg}. Showing OpenStreetMap instead.`); } };
+    if (!cfg.google_maps_api_key) { mapFail("A Google Maps API key is required. Add GOOGLE_MAPS_API_KEY=<your key> to the server's .env and restart it (README → “Google Maps setup”). Set MAP_PROVIDER=osm to use OpenStreetMap instead."); }
+    else {
+      const gm = new GoogleLiveMap(host, { apiKey: cfg.google_maps_api_key, mapId: cfg.map_id, canAct: canOperate,
+        onSelect: (id) => select({ kind: "incident", id }), onCamera: (id) => select({ kind: "camera", id }),
+        onAction: async (kind, id) => {
+          if (kind === "viewcam") { select({ kind: "camera", id }, { centre: true }); return; }
+          try { await api.updateIncident(id, { status: kind === "ack" ? "ACKNOWLEDGED" : "RESOLVED", acknowledge_alerts: true }); toast(`${incId(id)} ${kind === "ack" ? "acknowledged" : "marked resolved"}`, "success"); reload(); }
+          catch (err) { errorToast(err); }
+        } });
+      window.__sxOnGmAuthFail = (msg) => { if (st.gm) { try { st.gm.destroy(); } catch { /* gone */ } st.gm = null; } host.innerHTML = ""; failed(msg); if (useOsm) startLeaflet().then(() => draw()).catch(() => {}); };
+      try { await gm.init(); st.gm = gm; setNote(""); } catch (e) { host.innerHTML = ""; failed(e.message); }
+    }
+  } else if (cfg.provider === "osm" && cfg.mode === "auto") {
+    setNote("Showing OpenStreetMap: no Google Maps key is configured (GOOGLE_MAPS_API_KEY). See README → Google Maps setup.");
+  }
+  async function startLeaflet() {
   try {
     const L = await loadLeaflet();
     st.map = L.map($("#leaflet-map", root), { zoomControl: true, attributionControl: true, worldCopyJump: true })
@@ -128,6 +156,8 @@ export async function render(root, { param }) {
     $("#map-note", root).hidden = false;
     $("#map-note", root).textContent = `Map library unavailable (${err.message}); details are listed beside the map.`;
   }
+  }
+  if (useOsm) await startLeaflet();
 
   function showTileNote() { /* tile loading/errors are shown by the shared map status bar (mapkit.addBaseLayers) */ }
 
@@ -151,6 +181,7 @@ export async function render(root, { param }) {
     st.panelSig = null;
     draw();
     renderPanel();
+    if (centre && st.gm && sel) focusSel(sel);
     if (centre && st.map && sel) {
       const ll = selLatLng(sel);
       if (ll) st.map.setView(ll, Math.max(st.map.getZoom(), 14), { animate: false });
@@ -165,6 +196,7 @@ export async function render(root, { param }) {
   }
 
   function draw() {
+    if (st.gm) return drawGoogle();
     if (!st.map) return;
     const L = window.L;
     st.locLayer.clearLayers();
@@ -239,6 +271,23 @@ export async function render(root, { param }) {
       st.fitted = true;
       st.map.fitBounds(L.latLngBounds(located().map((l) => [l.latitude, l.longitude])), { padding: [70, 70], maxZoom: 15, animate: false });
     }
+  }
+
+  function focusSel(sel, zoom) {
+    const { cameras, incidents, locations } = st.data;
+    if (sel.kind === "incident") {
+      const i = incidents.find((x) => x.id === sel.id), cam = i && i.camera_id && cameras.find((c) => c.id === i.camera_id);
+      return i && (cam ? st.gm.focusCamera(cam, locations, i) : st.gm.focus(i, locations));
+    }
+    if (sel.kind === "camera") { const c = cameras.find((x) => x.id === sel.id); return c && st.gm.focusCamera(c, locations); }
+    const l = locOf(sel.id); return l && l.latitude !== null && l.latitude !== undefined && st.gm.moveTo({ lat: l.latitude, lng: l.longitude });
+  }
+  /** Google Maps drawing: same data, one marker per camera and per incident (hotspot circles are an OpenStreetMap-view feature). */
+  function drawGoogle() {
+    const { cameras, incidents, locations } = st.data;
+    st.gm.update({ incidents, cameras: st.showCams ? cameras : [], locations,
+      selectedId: st.sel && st.sel.kind === "incident" ? st.sel.id : null, highlightCam: st.sel && st.sel.kind === "camera" ? st.sel.id : null, trackCam: st.trackCam });
+    if (st.sel && !st.centred) { st.centred = true; focusSel(st.sel); }
   }
 
   // ------------------------------------------------------------ side panel
@@ -431,6 +480,7 @@ export async function render(root, { param }) {
         + `${hz ? ` · ${label(hz).toLowerCase()} only` : ""} · ${nCams} camera(s), ${monitoring} monitoring · ${locations.length} location(s) · refreshes every 5 s`;
     }
     await renderPanel();
+    if (st.trackCam && st.gm) draw();
     if (st.trackCam && st.map) {                                   // follow the tracked camera
       const c = cameras.find((x) => x.id === st.trackCam), p = c && c.latitude !== null && c.latitude !== undefined ? [c.latitude, c.longitude] : null;
       if (p && st.map.distance(st.map.getCenter(), p) > 5) st.map.panTo(p, { animate: false });
@@ -513,6 +563,8 @@ export async function render(root, { param }) {
     // Leaflet 1.9 finishes a zoom animation in a timer that reads the map panes; removing the map
     // while a zoom is animating makes that timer fail ("_leaflet_pos" of undefined). The page is
     // already detached here, so let a running zoom finish (zoomend) and remove the map after it.
+    window.__sxOnGmAuthFail = null;
+    if (st.gm) { st.gm.destroy(); st.gm = null; }
     if (st.map) {
       const m = st.map;
       st.map = null;

@@ -221,7 +221,7 @@ Server log line at start-up (never the key itself): `Google Maps key: configured
 `MAP_PROVIDER=auto` uses Google when a key is set and otherwise OpenStreetMap with a visible message; `MAP_PROVIDER=osm` forces
 OpenStreetMap. The map uses the supported loader (`importLibrary`) and `AdvancedMarkerElement`, which needs a Map ID:
 `GOOGLE_MAPS_MAP_ID` (empty = Google's development ID `DEMO_MAP_ID`; create your own in Cloud Console → Map Management for
-production). Map types: Roadmap, Satellite, Hybrid. The full-page Map page (`#/map`) still uses OpenStreetMap.
+production). Map types: Roadmap, Satellite, Hybrid. The full-page Map page (`#/map`) follows the same provider rules as the Overview map; on Google it shows one marker per camera and incident (the 7/30-day hotspot circles are an OpenStreetMap-view feature).
 
 If the key is wrong, restricted for another site, the API is not enabled or billing is off, the map area shows
 Google's reason and falls back to OpenStreetMap. Marker coordinates always come from the backend (cameras table).
