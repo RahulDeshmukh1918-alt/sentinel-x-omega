@@ -6,6 +6,8 @@
 //                 coloured by the worst severity seen there (all statuses, so resolved ones count too).
 // Clicking a pin, camera or hotspot shows it in the side panel without leaving the map. Everything comes
 // from the API and refreshes every 5 s. Street tiles need internet; markers are placed by stored coordinates.
+import { addBaseLayers, addMapTools, PUNE, reportIncidentDialog } from "../js/mapkit.js";
+import { GoogleLiveMap } from "../js/gmap.js";
 import { api, session } from "../js/api.js";
 import {
   $, ACTIVE, FILTER_HAZARDS, bindHazardFilter, bySeverityThenTime, camCode, errorToast, escapeHtml, fmtPct, fmtTime,
@@ -13,13 +15,11 @@ import {
   severityBadge, sourceName, statusBadge, toast,
 } from "../js/dashboard.js";
 
-const TILE_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
-const TILE_ATTRIBUTION = '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> contributors';
 const PIN = 30;      // incident marker size (px)
 const CAM = 24;      // camera marker size (px)
 const SPREAD = 32;   // distance of incidents / cameras from their location point (px)
 const SEV_RANK = { CRITICAL: 4, HIGH: 3, MEDIUM: 2, LOW: 1 };
-const SEV_HEX = { CRITICAL: "#ef4b52", HIGH: "#f08a2c", MEDIUM: "#e9b949", LOW: "#8fa2bf" };
+const SEV_HEX = { CRITICAL: "#ef4b52", HIGH: "#f08a2c", MEDIUM: "#e9b949", LOW: "#5cf0cb" };
 const VIEWS = [["active", "Active"], ["7", "Last 7 days"], ["30", "Last 30 days"]];
 const VIEW_KEY = "sentinel.mapView";
 const CAM_KEY = "sentinel.mapCameras";
@@ -58,8 +58,10 @@ const isApprox = (i) => !i.camera_id;
 
 function incidentTip(i) {
   return String(html`<div class="map-pop"><b>${incId(i.id)} · ${label(i.incident_type)}</b>${i.is_demo ? " · demo" : ""}
-    <div>${label(i.severity)} · ${label(i.status).toLowerCase()} · ${relTime(i.last_detection_at)}</div>
+    <div>${label(i.severity)} · ${label(i.status).toLowerCase()} · confidence ${i.peak_confidence === null || i.peak_confidence === undefined ? "n/a" : fmtPct(i.peak_confidence)}</div>
+    <div>${i.camera_id ? camCode(i.camera_id) : "no camera"} · ${i.location_name || "unknown location"} · ${relTime(i.last_detection_at)}</div>
     ${isApprox(i) ? html`<div class="small" style="color:var(--medium)">Approximate position (location chosen at upload)</div>` : ""}
+    ${ACTIVE.includes(i.status) ? "" : html`<div class="small muted">Resolved / closed</div>`}
     <div class="small muted">Click for details</div></div>`);
 }
 
@@ -75,20 +77,28 @@ export async function render(root, { param }) {
   const canOperate = session.hasRole("OPERATOR");
   const focusId = Number(param) || null;
   const st = {
-    map: null, incLayer: null, camLayer: null, locLayer: null, fitted: false, sig: null, tileErrors: 0, tileOk: 0,
+    map: null, gm: null, incLayer: null, camLayer: null, locLayer: null, fitted: false, sig: null, tileErrors: 0, tileOk: 0,
     view: focusId ? "active" : (localStorage.getItem(VIEW_KEY) || "active"),
     showCams: localStorage.getItem(CAM_KEY) !== "off",
     sel: focusId ? { kind: "incident", id: focusId } : null, centred: false,
     data: { locations: [], cameras: [], incidents: [], total: 0, truncated: false },
     evidence: new Map(),   // incident id -> object URL (or null when none stored)
     panelSig: null,
+    f: { severity: "", status: "ACTIVE", camera: "" }, trackCam: null,
   };
 
   mount(root, html`<section class="card map-card"><div class="card-head map-head"><div><h2>Incident map</h2>
         <div class="muted small" id="map-sub">Loading…</div></div><div class="spacer"></div>
         <div class="seg" role="group" aria-label="Map view" id="map-view">${VIEWS.map(([v, t]) => html`<button type="button" data-view="${v}" aria-pressed="${st.view === v}">${t}</button>`)}</div>
+        ${session.hasRole("OPERATOR") ? html`<button type="button" class="btn primary sm" id="report-inc">+ Report incident</button>` : ""}
         <label class="check"><input type="checkbox" id="map-cams" ${st.showCams ? "checked" : ""}> Cameras</label>
         ${hazardFilterControl()}</div>
+      <div class="mapfilters" role="group" aria-label="Map filters">
+        <label>Severity<select id="mf-severity"><option value="">All severities</option>${["CRITICAL", "HIGH", "MEDIUM", "LOW"].map((x) => html`<option value="${x}">${label(x)}</option>`)}</select></label>
+        <label>Status<select id="mf-status"><option value="ACTIVE">Active</option><option value="ALL">All (incl. resolved)</option><option value="OPEN">Needs review</option><option value="ACKNOWLEDGED">Acknowledged</option><option value="IN_PROGRESS">In progress</option><option value="RESOLVED">Resolved</option><option value="FALSE_ALARM">Dismissed</option></select></label>
+        <label>Camera<select id="mf-camera"><option value="">All cameras</option></select></label>
+        <span class="muted small" id="mf-note"></span>
+      </div>
       <div class="map-layout">
         <div class="map-wrap"><div id="leaflet-map" class="leaflet-host" role="application" aria-label="Incident map"></div>
           <div id="map-note" class="map-note" hidden></div>
@@ -100,14 +110,44 @@ export async function render(root, { param }) {
       <div class="card-body flush table-wrap" id="loc-table"></div></section>`);
 
   // ------------------------------------------------------------ map
+  // Same provider rules as the Overview map: Google (GOOGLE_MAPS_API_KEY) is used when configured; with MAP_PROVIDER=google
+  // a missing/rejected key shows an error here instead of OpenStreetMap; MAP_PROVIDER=auto falls back to labelled OSM.
+  const host = $("#leaflet-map", root), noteEl = $("#map-note", root);
+  const mapFail = (msg) => { host.innerHTML = `<div class="map-fail" role="alert"><b>Google Maps is unavailable</b><span>${escapeHtml(msg)}</span></div>`; noteEl.hidden = true; };
+  const setNote = (msg) => { noteEl.hidden = !msg; noteEl.textContent = msg || ""; };
+  let cfg = { provider: "osm" };
+  try { cfg = await api.mapConfig(); } catch { /* backend unreachable: the data load below reports it */ }
+  let useOsm = true;
+  if (cfg.provider === "google") {
+    useOsm = false;
+    const failed = (msg) => { if (cfg.strict) { mapFail(msg); } else { useOsm = true; setNote(`Google Maps could not be used: ${msg}. Showing OpenStreetMap instead.`); } };
+    if (!cfg.google_maps_api_key) { mapFail("A Google Maps API key is required. Add GOOGLE_MAPS_API_KEY=<your key> to the server's .env and restart it (README → “Google Maps setup”). Set MAP_PROVIDER=osm to use OpenStreetMap instead."); }
+    else {
+      const gm = new GoogleLiveMap(host, { apiKey: cfg.google_maps_api_key, mapId: cfg.map_id, canAct: canOperate,
+        onSelect: (id) => select({ kind: "incident", id }), onCamera: (id) => select({ kind: "camera", id }),
+        onAction: async (kind, id) => {
+          if (kind === "viewcam") { select({ kind: "camera", id }, { centre: true }); return; }
+          try { await api.updateIncident(id, { status: kind === "ack" ? "ACKNOWLEDGED" : "RESOLVED", acknowledge_alerts: true }); toast(`${incId(id)} ${kind === "ack" ? "acknowledged" : "marked resolved"}`, "success"); reload(); }
+          catch (err) { errorToast(err); }
+        } });
+      window.__sxOnGmAuthFail = (msg) => { if (st.gm) { try { st.gm.destroy(); } catch { /* gone */ } st.gm = null; } host.innerHTML = ""; failed(msg); if (useOsm) startLeaflet().then(() => draw()).catch(() => {}); };
+      try { await gm.init(); st.gm = gm; setNote(""); } catch (e) { host.innerHTML = ""; failed(e.message); }
+    }
+  } else if (cfg.provider === "osm" && cfg.mode === "auto") {
+    setNote("Showing OpenStreetMap: no Google Maps key is configured (GOOGLE_MAPS_API_KEY). See README → Google Maps setup.");
+  }
+  async function startLeaflet() {
   try {
     const L = await loadLeaflet();
     st.map = L.map($("#leaflet-map", root), { zoomControl: true, attributionControl: true, worldCopyJump: true })
       .setView([18.5, 73.85], 12);
-    L.tileLayer(TILE_URL, { maxZoom: 19, attribution: TILE_ATTRIBUTION, className: "tiles-dark" })
-      .on("tileerror", () => { st.tileErrors += 1; showTileNote(); })
-      .on("tileload", () => { st.tileOk += 1; showTileNote(); })
-      .addTo(st.map);
+    addBaseLayers(L, st.map, { onOk: () => { st.tileOk += 1; showTileNote(); }, onErr: () => { st.tileErrors += 1; showTileNote(); } });
+    addMapTools(L, st.map, {
+      fit: () => { const pts = located().map((l) => [l.latitude, l.longitude]); if (pts.length) st.map.fitBounds(L.latLngBounds(pts), { padding: [60, 60], maxZoom: 15, animate: false }); },
+      reset: () => st.map.setView(PUNE.center, PUNE.zoom, { animate: false }),
+      focus: () => { const ll = st.sel && selLatLng(st.sel); if (ll) st.map.setView(ll, Math.max(st.map.getZoom(), 15), { animate: false }); },
+    });
+    if (window.ResizeObserver) new ResizeObserver(() => st.map && st.map.invalidateSize()).observe($("#leaflet-map", root));
     st.locLayer = L.layerGroup().addTo(st.map);
     st.incLayer = L.layerGroup().addTo(st.map);
     st.camLayer = L.layerGroup();
@@ -116,20 +156,16 @@ export async function render(root, { param }) {
     $("#map-note", root).hidden = false;
     $("#map-note", root).textContent = `Map library unavailable (${err.message}); details are listed beside the map.`;
   }
-
-  function showTileNote() {
-    const note = $("#map-note", root);
-    if (!note) return;
-    const offline = st.tileErrors > 0 && st.tileOk === 0;
-    note.hidden = !offline;
-    if (offline) note.textContent = "Street map tiles could not be loaded (no internet?). Markers are still placed by their stored coordinates.";
   }
+  if (useOsm) await startLeaflet();
+
+  function showTileNote() { /* tile loading/errors are shown by the shared map status bar (mapkit.addBaseLayers) */ }
 
   function renderLegend() {
     const hot = st.view !== "active";
     $("#map-legend", root).innerHTML = String(html`
       ${hot ? html`<span><i class="lg hot"></i>Hotspot · size = incidents</span>`
-        : html`${FILTER_HAZARDS.map((h) => html`<span>${raw(hazardIcon(h, 13))} ${label(h)}</span>`)}<span><i class="lg approx"></i>Approximate</span>`}
+        : html`${FILTER_HAZARDS.map((h) => html`<span>${raw(hazardIcon(h, 13))} ${label(h)}</span>`)}<span><i class="lg approx"></i>Approximate</span><span><i class="lg resolved"></i>Resolved (faded)</span>`}
       <span><i class="lg sev-CRITICAL"></i>Critical</span><span><i class="lg sev-HIGH"></i>High</span>
       <span><i class="lg sev-MEDIUM"></i>Medium</span><span><i class="lg sev-LOW"></i>Low</span>
       ${st.showCams ? html`<span><i class="lg cam-monitoring"></i>Monitoring</span><span><i class="lg cam-online"></i>Online</span>
@@ -145,6 +181,7 @@ export async function render(root, { param }) {
     st.panelSig = null;
     draw();
     renderPanel();
+    if (centre && st.gm && sel) focusSel(sel);
     if (centre && st.map && sel) {
       const ll = selLatLng(sel);
       if (ll) st.map.setView(ll, Math.max(st.map.getZoom(), 14), { animate: false });
@@ -159,6 +196,7 @@ export async function render(root, { param }) {
   }
 
   function draw() {
+    if (st.gm) return drawGoogle();
     if (!st.map) return;
     const L = window.L;
     st.locLayer.clearLayers();
@@ -171,7 +209,7 @@ export async function render(root, { param }) {
       L.marker(at, {
         icon: L.divIcon({ className: "", iconSize: [12, 12], iconAnchor: [6, 6], html: `<div class="loc-pin" data-loc="${l.id}"></div>` }),
         keyboard: false, title: l.name, zIndexOffset: -200,
-      }).bindTooltip(escapeHtml(l.name), { direction: "bottom", offset: [0, 8], className: "loc-label", permanent: true })
+      }).bindTooltip(escapeHtml(l.name), { direction: "bottom", offset: [0, 8], className: "loc-label" })
         .on("click", () => select({ kind: "location", id: l.id }))
         .addTo(st.locLayer);
 
@@ -216,7 +254,7 @@ export async function render(root, { param }) {
         const selected = st.sel && st.sel.kind === "incident" && st.sel.id === i.id;
         L.marker(at, {
           icon: L.divIcon({ className: "", iconSize: [PIN, PIN], iconAnchor: [PIN / 2 - dx, PIN / 2 - dy],
-            html: `<div class="inc-pin sev-${i.severity}${isApprox(i) ? " approx" : ""}${selected ? " focus" : ""}" data-inc="${i.id}">${hazardIcon(i.incident_type, 16)}<span class="inc-tag">${incId(i.id)}</span></div>` }),
+            html: `<div class="inc-pin sev-${i.severity}${isApprox(i) ? " approx" : ""}${ACTIVE.includes(i.status) ? "" : " resolved"}${selected ? " focus" : ""}" data-inc="${i.id}">${hazardIcon(i.incident_type, 16)}<span class="inc-tag">${incId(i.id)}</span></div>` }),
           keyboard: true, title: `${incId(i.id)} ${label(i.incident_type)} ${label(i.severity)}`, riseOnHover: true,
           zIndexOffset: 100 + (SEV_RANK[i.severity] || 0) * 10,
         }).bindTooltip(incidentTip(i), { direction: "top", offset: [dx, dy - PIN / 2 - 15] })
@@ -233,6 +271,23 @@ export async function render(root, { param }) {
       st.fitted = true;
       st.map.fitBounds(L.latLngBounds(located().map((l) => [l.latitude, l.longitude])), { padding: [70, 70], maxZoom: 15, animate: false });
     }
+  }
+
+  function focusSel(sel, zoom) {
+    const { cameras, incidents, locations } = st.data;
+    if (sel.kind === "incident") {
+      const i = incidents.find((x) => x.id === sel.id), cam = i && i.camera_id && cameras.find((c) => c.id === i.camera_id);
+      return i && (cam ? st.gm.focusCamera(cam, locations, i) : st.gm.focus(i, locations));
+    }
+    if (sel.kind === "camera") { const c = cameras.find((x) => x.id === sel.id); return c && st.gm.focusCamera(c, locations); }
+    const l = locOf(sel.id); return l && l.latitude !== null && l.latitude !== undefined && st.gm.moveTo({ lat: l.latitude, lng: l.longitude });
+  }
+  /** Google Maps drawing: same data, one marker per camera and per incident (hotspot circles are an OpenStreetMap-view feature). */
+  function drawGoogle() {
+    const { cameras, incidents, locations } = st.data;
+    st.gm.update({ incidents, cameras: st.showCams ? cameras : [], locations,
+      selectedId: st.sel && st.sel.kind === "incident" ? st.sel.id : null, highlightCam: st.sel && st.sel.kind === "camera" ? st.sel.id : null, trackCam: st.trackCam });
+    if (st.sel && !st.centred) { st.centred = true; focusSel(st.sel); }
   }
 
   // ------------------------------------------------------------ side panel
@@ -273,6 +328,7 @@ export async function render(root, { param }) {
         <dl class="kv pl-kv">
           <dt>Risk score</dt><dd>${i.risk_score === null ? "n/a (manual report)" : html`<span class="sev-text-${i.severity}">${Math.round(i.risk_score)} / 100</span>`}</dd>
           <dt>Confidence</dt><dd>${i.peak_confidence === null ? "—" : fmtPct(i.peak_confidence)}</dd>
+          <dt>Camera</dt><dd>${i.camera_id ? camCode(i.camera_id) : "none"}</dd>
           <dt>Source</dt><dd>${sourceName(i)}</dd>
           <dt>Location</dt><dd>${i.location_name || "—"}${isApprox(i) && i.location_name ? html`<div class="small" style="color:var(--medium)">approximate — chosen at upload</div>` : ""}</dd>
           <dt>First detected</dt><dd title="${fmtTime(i.detection_timestamp)}">${relTime(i.detection_timestamp)}</dd>
@@ -281,6 +337,7 @@ export async function render(root, { param }) {
         </dl>
         <div class="btn-row pl-acts">
           ${canOperate && i.status === "OPEN" ? html`<button class="btn primary sm" data-ack="${i.id}">Acknowledge</button>` : ""}
+          ${canOperate && ACTIVE.includes(i.status) ? html`<button class="btn sm" data-resolve="${i.id}">Mark resolved</button>` : ""}
           <a class="btn sm" href="#/incident/${i.id}" data-open-inc="${i.id}">Open incident</a>${camLink}</div>
         <p class="muted small pl-note">Recommendations only — nothing is dispatched.</p>`);
       const url = await evidence(i);
@@ -299,15 +356,20 @@ export async function render(root, { param }) {
       const [cls, text] = camState(c);
       const loc = locOf(c.location_id);
       const open = incidents.filter((i) => i.camera_id === c.id);
-      const sig = JSON.stringify(["c", c.id, c.status, c.monitoring_job_id, open.map((i) => [i.id, i.severity])]);
+      const sig = JSON.stringify(["c", c.id, c.status, c.monitoring_job_id, c.detection_status, c.last_seen_at, st.trackCam === c.id, open.map((i) => [i.id, i.severity, i.status])]);
       if (sig === st.panelSig) return;
       st.panelSig = sig;
       panel.innerHTML = String(html`${back}
         <div class="pl-title"><span class="cam-pin cam-${cls}">${raw(CAMERA_SVG)}</span><h3>${camCode(c.id)} · ${c.name}</h3></div>
         <div class="btn-row"><span class="badge ${cls === "monitoring" || cls === "online" ? "ok" : cls === "offline" ? "bad" : "outline"}">${text}</span>
           <span class="badge outline">${sourceTag(c)}</span></div>
+        ${c.video_url ? raw(`<video class="pl-video" controls muted loop playsinline autoplay aria-label="${escapeHtml(`Video of ${c.name}`)}"></video>`) : ""}
+        ${c.video_label ? html`<div class="muted small">${c.video_label}</div>` : ""}
         <dl class="kv pl-kv">
-          <dt>Location</dt><dd>${loc ? loc.name : "not assigned"}</dd>
+          <dt>Location</dt><dd>${c.address || (loc ? loc.name : "not assigned")}</dd>
+          <dt>Coordinates</dt><dd class="mono">${c.latitude !== null && c.latitude !== undefined ? `${c.latitude.toFixed(4)}, ${c.longitude.toFixed(4)}` : "not set"}${c.is_demo ? " · demo placement" : ""}</dd>
+          ${c.scenario ? html`<dt>Demo scenario</dt><dd>${label(c.scenario)}</dd>` : ""}
+          <dt>Detection</dt><dd>${label(c.detection_status || "IDLE")}${c.detection_method ? html`<div class="muted small">${c.detection_method}</div>` : ""}</dd>
           <dt>Last heartbeat</dt><dd>${c.last_seen_at ? relTime(c.last_seen_at) : "never"}</dd>
           <dt>${st.view === "active" ? "Active incidents" : "Incidents in period"}</dt><dd>${open.length}</dd>
         </dl>
@@ -316,7 +378,10 @@ export async function render(root, { param }) {
         <div class="btn-row pl-acts">
           ${canOperate ? (c.monitoring_job_id ? html`<button class="btn danger sm" data-stop="${c.monitoring_job_id}">Stop monitoring</button>`
             : html`<button class="btn primary sm" data-start="${c.id}">Start monitoring</button>`) : ""}
+          <button class="btn sm" data-track-cam="${c.id}" aria-pressed="${st.trackCam === c.id}">${st.trackCam === c.id ? "Stop tracking" : "Track camera"}</button>
           <a class="btn sm" href="#/camera/${c.id}">Camera details</a></div>`);
+      const v = $("video.pl-video", panel), src = api.cameraVideoSrc(c);
+      if (v && src) { v.src = src; v.play().catch(() => {}); }
       return;
     }
 
@@ -389,14 +454,20 @@ export async function render(root, { param }) {
   // ------------------------------------------------------------ data loop
   async function refresh() {
     const hz = getHazardFilter();
-    const query = st.view === "active" ? { active_only: true }
-      : { date_from: new Date(Date.now() - Number(st.view) * 86400000).toISOString() };
+    const query = st.view === "active" ? {} : { date_from: new Date(Date.now() - Number(st.view) * 86400000).toISOString() };
+    if (st.view === "active") { if (st.f.status === "ACTIVE") query.active_only = true; else if (st.f.status !== "ALL") query.status = st.f.status; }
+    if (st.f.severity) query.severity = st.f.severity;
+    if (st.f.camera) query.camera_id = st.f.camera;
     if (hz) query.hazard_type = hz;
     const [locations, cameras, inc] = await Promise.all([api.locations(), api.cameras(), fetchIncidents(query)]);
     st.data = { locations, cameras, incidents: inc.items, total: inc.total, truncated: inc.truncated };
+    const camSel = $("#mf-camera", root), camOpts = cameras.map((c) => `<option value="${c.id}">${escapeHtml(camCode(c.id))} · ${escapeHtml(c.name)}</option>`).join("");
+    if (camSel.dataset.sig !== camOpts) { camSel.dataset.sig = camOpts; camSel.innerHTML = `<option value="">All cameras</option>${camOpts}`; camSel.value = st.f.camera; }
+    $("#mf-status", root).disabled = st.view !== "active";
+    $("#mf-note", root).textContent = st.view !== "active" ? "Status filter applies to the Active view; hotspots count every status." : "";
     const sig = JSON.stringify([st.view, hz, st.showCams, locations.map((l) => [l.id, l.latitude, l.longitude, l.name, l.active_incidents]),
       cameras.map((c) => [c.id, c.location_id, c.name, c.status, c.monitoring_job_id]),
-      inc.items.map((i) => [i.id, i.severity, i.status, i.location_id, i.risk_score, i.last_detection_at])]);
+      inc.items.map((i) => [i.id, i.severity, i.status, i.location_id, i.risk_score, i.last_detection_at]), st.f]);
     if (sig !== st.sig) {
       st.sig = sig;
       draw();
@@ -409,6 +480,11 @@ export async function render(root, { param }) {
         + `${hz ? ` · ${label(hz).toLowerCase()} only` : ""} · ${nCams} camera(s), ${monitoring} monitoring · ${locations.length} location(s) · refreshes every 5 s`;
     }
     await renderPanel();
+    if (st.trackCam && st.gm) draw();
+    if (st.trackCam && st.map) {                                   // follow the tracked camera
+      const c = cameras.find((x) => x.id === st.trackCam), p = c && c.latitude !== null && c.latitude !== undefined ? [c.latitude, c.longitude] : null;
+      if (p && st.map.distance(st.map.getCenter(), p) > 5) st.map.panTo(p, { animate: false });
+    }
   }
   const reload = () => { st.sig = null; st.panelSig = null; return refresh().catch(errorToast); };
 
@@ -429,19 +505,27 @@ export async function render(root, { param }) {
       if (st.view !== "active" && !st.data.incidents.some((i) => i.id === id && ACTIVE.includes(i.status))) { location.hash = `#/incident/${id}`; return; }
       return select({ kind: "incident", id }, { centre: true });
     }
+    const tc = t.closest("[data-track-cam]");
+    if (tc) { const id = Number(tc.dataset.trackCam); st.trackCam = st.trackCam === id ? null : id; st.panelSig = null; return refresh().catch(errorToast); }
     const pc = t.closest("[data-pick-cam]");
     if (pc) return select({ kind: "camera", id: Number(pc.dataset.pickCam) }, { centre: true });
     const pl = t.closest("[data-pick-loc]");
     if (pl) return select({ kind: "location", id: Number(pl.dataset.pickLoc) }, { centre: true });
-    const b = t.closest("[data-ack],[data-start],[data-stop]");
+    const b = t.closest("[data-ack],[data-resolve],[data-start],[data-stop]");
     if (b) {
       b.disabled = true;
       try {
         if (b.dataset.ack) { await api.updateIncident(Number(b.dataset.ack), { status: "ACKNOWLEDGED", acknowledge_alerts: true }); toast("Incident acknowledged", "success"); }
+        if (b.dataset.resolve) { await api.updateIncident(Number(b.dataset.resolve), { status: "RESOLVED", acknowledge_alerts: true }); toast("Incident marked resolved", "success"); }
         if (b.dataset.start) toast(`Monitoring started (job ${(await api.startDetection(Number(b.dataset.start))).id})`, "success");
         if (b.dataset.stop) { await api.stopDetection(b.dataset.stop); toast("Stop requested", "info"); }
       } catch (err) { errorToast(err); }
       return reload();
+    }
+    if (t.closest("#report-inc")) {
+      const inc = await reportIncidentDialog({ locationId: null });
+      if (inc) { st.view = "active"; st.f.status = "ACTIVE"; st.sel = inc.id; await reload(); }
+      return;
     }
     if (t.closest("#add-loc")) {
       const d = await modalForm("Add location", html`
@@ -466,6 +550,10 @@ export async function render(root, { param }) {
     reload();
   });
 
+  root.addEventListener("change", (e) => {
+    const k = { "mf-severity": "severity", "mf-status": "status", "mf-camera": "camera" }[e.target.id];
+    if (k) { st.f[k] = e.target.value; st.sel = null; reload(); }
+  });
   const unbindHz = bindHazardFilter(root, () => reload());
   await refresh();
   const timer = setInterval(() => refresh().catch(() => {}), 5000);
@@ -475,6 +563,8 @@ export async function render(root, { param }) {
     // Leaflet 1.9 finishes a zoom animation in a timer that reads the map panes; removing the map
     // while a zoom is animating makes that timer fail ("_leaflet_pos" of undefined). The page is
     // already detached here, so let a running zoom finish (zoomend) and remove the map after it.
+    window.__sxOnGmAuthFail = null;
+    if (st.gm) { st.gm.destroy(); st.gm = null; }
     if (st.map) {
       const m = st.map;
       st.map = null;

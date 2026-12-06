@@ -139,6 +139,12 @@ class DetectionJobManager:
     def active_for_camera(self, camera_id: int) -> DetectionJob | None:
         return next((j for j in self._jobs.values() if j.camera_id == camera_id and j.is_active), None)
 
+    def latest_for_camera(self, camera_id: int) -> DetectionJob | None:
+        """Most recent job of a camera (running or finished), for the camera's detection status."""
+        with self._lock:
+            return max((j for j in self._jobs.values() if j.camera_id == camera_id), key=lambda j: j.created_at,
+                       default=None)
+
     # ------------------------------------------------------------------ control
     def submit(self, *, kind: str, source_type: SourceType, source_uri: str, source_label: str,
                camera_id: int | None = None, delete_source_after: bool = False,

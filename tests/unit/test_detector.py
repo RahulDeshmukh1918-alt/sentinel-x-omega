@@ -29,8 +29,9 @@ def test_auto_mode_falls_back_to_labelled_demo(tmp_path):
     assert info.status == ModelStatus.DEMO_MODE and info.is_demo
     assert "DEMONSTRATION" in info.message
     d = info.as_dict()
-    assert d["supported_hazards"] == ["FIRE", "ROAD_ACCIDENT"]  # fire colour + collision motion heuristics
-    assert set(d["unsupported_hazards"]) == {"SMOKE", "ELECTRICAL_SPARK", "PERSON_FALL"}
+    # fire colour, collision motion, smoke grey-motion and spark flash heuristics
+    assert d["supported_hazards"] == ["ELECTRICAL_SPARK", "FIRE", "ROAD_ACCIDENT", "SMOKE"]
+    assert set(d["unsupported_hazards"]) == {"PERSON_FALL"}
 
 
 def test_demo_mode_explicit(tmp_path):

@@ -39,6 +39,16 @@ def _error(status: int, code: str, message: str, details=None, headers=None) -> 
     return JSONResponse(status_code=status, content=body, headers=headers)
 
 
+class _RevalidatedStatic(StaticFiles):
+    """Static files that browsers revalidate on every load (ETag makes that cheap), so a restarted server never serves
+    a stale ES-module page from the browser cache."""
+
+    async def get_response(self, path, scope):
+        response = await super().get_response(path, scope)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
     configure_logging(settings.log_level)
@@ -99,7 +109,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(api_router)
 
     if settings.serve_frontend and FRONTEND_DIR.is_dir():
-        app.mount("/", StaticFiles(directory=FRONTEND_DIR, html=True), name="frontend")
+        app.mount("/", _RevalidatedStatic(directory=FRONTEND_DIR, html=True), name="frontend")
 
     return app
 
