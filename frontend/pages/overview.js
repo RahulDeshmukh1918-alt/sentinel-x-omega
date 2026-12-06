@@ -46,25 +46,26 @@ export async function render(root, ctx = {}) {
   const st = {
     forceDemo: localStorage.getItem(DEMO_KEY) === "1", d: null, selected: null, hlCam: null, hlTimer: null, query: "",
     f: { hazard: "", severity: "", status: "ACTIVE", camera: "" }, seen: null, ev: new Map(), snap: new Map(), sigs: {}, busy: false,
-    live: null, tilesOk: true, timer: null,
+    live: null, tilesOk: true, timer: null, selCam: null, trackCam: null, camSig: null, camMode: new Map(), detUrl: new Map(),
   };
 
   // ---------------------------------------------------------------- data
   async function loadLive() {
     const midnight = new Date(); midnight.setHours(0, 0, 0, 0);
-    const [summary, inc, cams, locs, open, acked, today] = await Promise.all([
+    const [summary, inc, cams, locs, open, acked, today, det, demo, health] = await Promise.all([
       api.summary(14), api.incidents({ page_size: 100 }), api.cameras(), api.locations(),
       api.alerts({ status: "UNACKNOWLEDGED", page_size: 6 }), api.alerts({ status: "ACKNOWLEDGED", page_size: 100 }),
       api.incidents({ date_from: midnight.toISOString(), page_size: 1 }),
+      api.detectionStatus().catch(() => null), api.demoStatus().catch(() => null), api.health().catch(() => null),
     ]);
     const waits = acked.items.filter((a) => a.acknowledged_at).map((a) => new Date(a.acknowledged_at) - new Date(a.created_at)).filter((w) => w >= 0);
     return { source: "live", summary, incidents: inc.items, totalIncidents: inc.total, cams, locs, alerts: open.items, alertsTotal: open.total,
-      ackAvg: waits.length ? waits.reduce((a, b) => a + b, 0) / waits.length : null, ackN: waits.length, today: today.total };
+      ackAvg: waits.length ? waits.reduce((a, b) => a + b, 0) / waits.length : null, ackN: waits.length, today: today.total, det, demo, health };
   }
   function loadDemo(reason) {
     const incidents = DEMO_INCIDENTS.map((i) => ({ ...i, is_demo: true, source: "DEMO_HEURISTIC", ...(st.local && st.local[i.id] || {}), peak_confidence: 0.91, description: "Illustrative demo incident, not a detection." }));
     return { source: "demo", reason, summary: null, incidents, totalIncidents: incidents.length, cams: DEMO_CAMERAS, locs: DEMO_LOCATIONS, alerts: [], alertsTotal: 0,
-      ackAvg: 102000, ackN: 0, today: incidents.length };
+      ackAvg: 102000, ackN: 0, today: incidents.length, det: null, demo: null, health: null };
   }
   async function load() {
     if (st.forceDemo) { st.d = loadDemo("chosen"); return; }
@@ -92,6 +93,7 @@ export async function render(root, ctx = {}) {
     <div class="dateline"><span class="demo-tag" id="demo-tag">${DEMO_LABEL}</span><span class="when" id="when"></span><span class="spacer"></span><span id="srcnote"></span>
       <button type="button" class="abtn" id="toggle-demo" aria-pressed="false"></button></div>
     <div id="notice"></div>
+    <section class="glass panel demobar" id="demobar" aria-label="Demo controls"></section>
     <section class="kpis6" id="kpis" aria-label="Key figures"></section>
     <div class="row-main">
       <section class="glass panel mapcard" aria-label="Live incident map">
@@ -105,13 +107,18 @@ export async function render(root, ctx = {}) {
         </div>
         <div class="mapbox"><div id="dmap" class="dmap-host" role="application" aria-label="Incident map"></div><div class="map-note" id="map-note" hidden></div></div>
         <div class="map-legend2" id="legend"></div>
-        <div id="seldetail" aria-live="polite"></div>
+        <div id="selmedia"></div><div id="seldetail" aria-live="polite"></div>
       </section>
       <section class="glass panel" id="current" aria-label="Current active incident"></section>
     </div>
+    <section class="glass panel" id="cams" aria-label="Live camera monitoring">
+      <header class="panel-head"><div><h2>Live camera monitoring</h2><div class="panel-sub" id="cams-sub"></div></div><div class="spacer"></div>
+        <a class="link-btn" href="#/monitoring">Detection console →</a></header>
+      <ul class="camgrid2" id="camgrid"></ul><div id="cams-empty"></div>
+    </section>
     <div class="row-mon">
-      <section class="glass panel" id="cams" aria-label="Live camera monitoring"></section>
       <section class="glass panel" id="recent" aria-label="Recent incidents"></section>
+      <section class="glass panel" id="health" aria-label="System health"></section>
     </div>
     <div class="row-an">
       <section class="glass panel" id="alerts" aria-label="Alerts and notifications"></section>
@@ -126,14 +133,14 @@ export async function render(root, ctx = {}) {
   const head = (title, sub, extra = "") => html`<header class="panel-head"><div><h2>${title}</h2>${sub ? html`<div class="panel-sub">${sub}</div>` : ""}</div><div class="spacer"></div>${extra}</header>`;
 
   // ---------------------------------------------------------------- map
-  const lm = new LiveMap($("#dmap", root), { onSelect: (id) => select(id, false), onCamera: (id) => { location.hash = `#/camera/${id}`; } });
+  const lm = new LiveMap($("#dmap", root), { onSelect: (id) => select(id, false), onCamera: (id) => selectCamera(id, false) });
   let mapReady = false;
   lm.onTiles = (ok) => { if (ok !== st.tilesOk) { st.tilesOk = ok || st.tilesOk; } const n = $("#map-note", root); if (n) { n.hidden = !(lm.tileErr && !ok); n.textContent = "Street map tiles could not be loaded (no internet?). Markers are still placed by their stored coordinates."; } };
   lm.init().then(() => { mapReady = true; $("#dmap", root).__leaflet = lm.map; drawMap(); }).catch((e) => { const n = $("#map-note", root); n.hidden = false; n.textContent = `Map library unavailable (${e.message}).`; });
   $("#legend", root).innerHTML = legendHtml();
   function drawMap() {
     if (!mapReady || !st.d) return;
-    lm.update({ incidents: mapIncidents(), cameras: st.d.cams, locations: st.d.locs, selectedId: st.selected, highlightCam: st.hlCam, showResolved: true });
+    lm.update({ incidents: mapIncidents(), cameras: st.d.cams, locations: st.d.locs, selectedId: st.selected, highlightCam: st.hlCam || st.selCam, showResolved: true, trackCam: st.trackCam });
   }
 
   // ---------------------------------------------------------------- panels
@@ -153,16 +160,31 @@ export async function render(root, ctx = {}) {
     const d = st.d, sm = d.summary, act = active(), live = d.source === "live";
     const online = live ? sm.online_cameras : d.cams.filter((c) => c.status === "ONLINE").length, total = live ? sm.total_cameras : d.cams.length;
     const offline = d.cams.filter(isOff);
+    const monitoring = d.cams.filter((c) => c.monitoring_job_id || c.detection_status === "ANALYSING").length;
     const kp = [
+      ["cameras", "Total cameras", total, `${d.cams.filter((c) => c.is_demo).length} demo placements`, "info"],
+      ["cameras", "Cameras online", online, `${monitoring} analysing now`, "ok"],
+      ["cameras", "Cameras offline", offline.length, offline.length ? offline.slice(0, 3).map(codeOf).join(", ") : "none reported offline", offline.length ? "warn" : "info"],
       ["incidents", "Active incidents", live ? sm.active_incidents : act.length, `${act.filter((i) => i.is_demo).length} from the demo detector`, "warn"],
-      ["alerts", "Critical incidents", live ? sm.critical_incidents : act.filter((i) => i.severity === "CRITICAL").length, "Need operator review", "critical"],
-      ["cameras", "Cameras online", `${online}`, `of ${total} · ${d.cams.filter((c) => c.monitoring_job_id).length} monitoring`, "ok"],
-      ["cameras", "Cameras offline", offline.length, offline.length ? offline.slice(0, 3).map(codeOf).join(", ") : "None reported offline", offline.length ? "warn" : "info"],
+      ["alerts", "Critical incidents", live ? sm.critical_incidents : act.filter((i) => i.severity === "CRITICAL").length, "need operator review", "critical"],
       ["clock", "Incidents today", d.today, live ? "since 00:00 local time" : "illustrative", "info"],
-      ["gauge", "Average response time", d.ackAvg === null ? "n/a" : fmtDur(d.ackAvg), live ? (d.ackN ? `alert → acknowledged · ${d.ackN} alert(s)` : "no acknowledged alerts yet") : "Demo figure, not measured", "info"],
     ];
     slot("kpis", kp, () => html`${kp.map(([ic, name, val, sub, tone]) => html`<article class="glass kpi tone-${tone}"><div class="tile">${icon(ic, 20)}</div>
       <div class="kpi-body"><div class="kpi-label">${name}</div><div class="kpi-value">${val}</div><div class="kpi-sub">${sub}</div></div></article>`)}`);
+  }
+  function renderDemoBar() {
+    const d = st.d, dm = d.demo, live = d.source === "live";
+    const mon = dm ? dm.monitoring : 0;
+    slot("demobar", [d.source, dm, canOperate, st.busyDemo], () => html`
+      <div class="demo-head"><div><h2>Multi-hazard demo</h2>
+        <div class="panel-sub">${live ? html`Seven demonstration cameras at Pune locations play <b>prerecorded or synthetic clips</b> through the real detection pipeline. They are not live CCTV.`
+          : "Unavailable while the API is unreachable."}</div></div><div class="spacer"></div>
+        <div class="demo-stats">${dm ? html`<span class="badge outline">${dm.cameras}/7 cameras</span><span class="badge ${mon ? "info" : "outline"}">${mon} analysing</span><span class="badge outline">${dm.demo_incidents} demo incident(s)</span>${dm.real_accident_clips ? "" : html`<span class="badge warn" title="Accident cameras use the synthetic crash clip">team accident clips not installed</span>`}` : ""}</div>
+        <div class="cur-actions" role="group" aria-label="Demo controls">
+          <button type="button" class="abtn go" data-demo="start" ${raw(!live || !canOperate || st.busyDemo ? "disabled" : "")}>${icon("check", 16)}Start Multi-Hazard Demo</button>
+          <button type="button" class="abtn" data-demo="stop" ${raw(!live || !canOperate || !mon ? "disabled" : "")}>Stop Demo</button>
+          <button type="button" class="abtn" data-demo="reset" ${raw(!live || !canOperate || !dm || st.busyDemo ? "disabled" : "")}>Reset Demo</button></div></div>
+      ${!canOperate && live ? html`<p class="muted small">Demo controls need the operator role.</p>` : ""}`);
   }
   async function evidence(i) {
     if (st.ev.has(i.id) || st.d.source !== "live") return;
@@ -174,6 +196,7 @@ export async function render(root, ctx = {}) {
     const tip = dis ? 'title="Your role cannot change incidents"' : "";
     return html`<div class="cur-actions ${cls}" role="group" aria-label="Actions for ${incId(i.id)}">
       <button type="button" class="abtn" data-locate="${i.id}">${icon("locations", 16)}View on Map</button>
+      ${i.camera_id ? html`<button type="button" class="abtn" data-viewcam="${i.camera_id}">${icon("cameras", 16)}View Camera</button>` : ""}
       <a class="abtn" href="#/incident/${i.id}" ${st.d.source === "demo" ? raw('data-demo-detail="1"') : ""}>${icon("eye", 16)}View Details</a>
       <button type="button" class="abtn go" data-act="ack" data-id="${i.id}" ${raw(dis)} ${raw(tip)} ${i.status !== "OPEN" ? "disabled" : ""}>${icon("check", 16)}Acknowledge</button>
       <button type="button" class="abtn" data-act="resolve" data-id="${i.id}" ${raw(dis)} ${raw(tip)} ${isResolved(i) ? "disabled" : ""}>${icon("shield", 16)}Mark Resolved</button></div>`;
@@ -197,33 +220,114 @@ export async function render(root, ctx = {}) {
     });
   }
   function renderSel() {
-    const i = st.d.incidents.find((x) => x.id === st.selected), box = $("#seldetail", root);
-    const sig = JSON.stringify(i ? [i.id, i.status, i.severity, i.last_detection_at, i.risk_score] : null);
+    const box = $("#seldetail", root), media = $("#selmedia", root);
+    const cam = st.selCam !== null ? st.d.cams.find((x) => x.id === st.selCam) : null;
+    if (st.mediaCam !== (cam ? cam.id : null)) {                      // the preview video is built once per selection
+      st.mediaCam = cam ? cam.id : null;
+      if (!cam) media.innerHTML = "";
+      else {
+        mount(media, html`<div class="selvideo"><div class="selvideo-head"><b>${codeOf(cam)} · ${cam.name}</b><span class="muted small">${cam.video_label || ""}</span></div>
+          ${cam.video_url && st.d.source === "live" ? raw(`<video controls muted loop playsinline autoplay aria-label="${escapeHtml(`Video of ${cam.name}`)}"></video>`) : html`<div class="cctv-note"><b>No video</b>${st.d.source === "demo" ? "Simulated camera." : "This camera has no browser-playable clip."}</div>`}</div>`);
+        const v = $("video", media); if (v) { v.src = api.cameraVideoSrc(cam); v.play().catch(() => {}); }
+      }
+    }
+    const i = cam ? null : st.d.incidents.find((x) => x.id === st.selected);
+    const sig = JSON.stringify(cam ? ["cam", cam.id, cam.status, cam.detection_status, cam.monitoring_job_id, cam.active_incidents, cam.last_seen_at, st.trackCam === cam.id, st.d.incidents.filter((x) => x.camera_id === cam.id && ACTIVE.includes(x.status)).map((x) => [x.id, x.status])]
+      : i ? [i.id, i.status, i.severity, i.last_detection_at, i.risk_score] : null);
     if (st.sigs.sel === sig) return; st.sigs.sel = sig;
-    if (!i) { box.innerHTML = String(html`<p class="muted small seldesc">Click a marker, or use “View on Map” / “Locate”, to see an incident here.</p>`); return; }
+    if (cam) {
+      const [cls, txt] = camState(cam), incs = st.d.incidents.filter((x) => x.camera_id === cam.id && ACTIVE.includes(x.status)).sort(bySeverity);
+      mount(box, html`<div class="seldetail camdetail"><div class="sel-head"><span class="tile">${icon("cameras", 18)}</span><b>${codeOf(cam)} · ${cam.name}</b><span class="badge ${cls === "offline" ? "bad" : "ok"}">${txt}</span>
+          ${cam.scenario ? html`<span class="badge info">${SCEN[cam.scenario] || label(cam.scenario)} scenario</span>` : ""}<span class="badge outline">${DET_TXT[cam.detection_status] || "Not started"}</span></div>
+        <dl class="kv sel-kv"><dt>Location</dt><dd>${cam.address || cam.location_name || "—"}</dd>
+          <dt>Coordinates</dt><dd class="mono">${cam.latitude !== null && cam.latitude !== undefined ? `${cam.latitude.toFixed(4)}, ${cam.longitude.toFixed(4)}` : "not set"}${cam.is_demo ? " · demo placement" : ""}</dd>
+          <dt>Detection</dt><dd>${cam.detection_method || "n/a"}</dd><dt>Last activity</dt><dd>${cam.last_seen_at ? relTime(cam.last_seen_at) : "never"}</dd></dl>
+        <div class="seclist"><b class="small">Active incidents (${incs.length})</b>${incs.length ? html`<ul class="alertlist">${incs.map((x) => html`<li>${severityBadge(x.severity)}<div class="am"><b>${incId(x.id)}</b> ${label(x.incident_type)} · ${statusBadge(x.status)}</div><button type="button" class="abtn sm" data-locate="${x.id}">View</button></li>`)}</ul>` : html`<p class="muted small">None for this camera.</p>`}</div>
+        <div class="cur-actions sm"><button type="button" class="abtn" data-focus="${cam.id}">${icon("locations", 16)}Focus on map</button>
+          <button type="button" class="abtn" data-track="${cam.id}" aria-pressed="${st.trackCam === cam.id}">${st.trackCam === cam.id ? "Stop tracking" : "Track camera"}</button>
+          <a class="abtn" href="#/camera/${cam.id}">Camera page</a></div></div>`);
+      return;
+    }
+    if (!i) { box.innerHTML = String(html`<p class="muted small seldesc">Click a marker or a camera tile, or use “View on Map” / “View Camera”, to see details here.</p>`); return; }
     mount(box, html`<div class="seldetail"><div class="sel-head"><span class="tile hz-${i.severity}">${raw(hazardIcon(i.incident_type, 18))}</span><b>${incId(i.id)} · ${label(i.incident_type)}</b>${severityBadge(i.severity)}${statusBadge(i.status)}${isResolved(i) ? html`<span class="badge outline">Resolved</span>` : html`<span class="badge info">Active</span>`}</div>
       <dl class="kv sel-kv"><dt>Camera</dt><dd>${i.camera_id ? codeOf({ id: i.camera_id }) : "none"}</dd><dt>Location</dt><dd>${i.location_name || "—"}</dd>
-        <dt>Confidence</dt><dd>${i.peak_confidence === null || i.peak_confidence === undefined ? "n/a" : fmtPct(i.peak_confidence)}</dd><dt>Source</dt><dd>${provenance(i)}</dd></dl>
+        <dt>Confidence</dt><dd>${i.peak_confidence === null || i.peak_confidence === undefined ? "n/a" : fmtPct(i.peak_confidence)}</dd><dt>Source</dt><dd>${provenance(i)}</dd>
+        <dt>Time</dt><dd>${fmtTime(i.detection_timestamp)}</dd><dt>Position</dt><dd class="mono">${i.latitude !== null && i.latitude !== undefined ? `${i.latitude.toFixed(4)}, ${i.longitude.toFixed(4)}` : "n/a"}</dd></dl>
       ${actions(i, "sm")}</div>`);
   }
+  // ---- camera grid: tiles are built once per camera set so the <video> elements keep playing across polls
+  const SCEN = { FIRE: "Fire", SMOKE: "Smoke", ROAD_ACCIDENT: "Road accident", ELECTRICAL_SPARK: "Electrical hazard", PERSON_FALL: "Person fall" };
+  const DET_TXT = { ANALYSING: "Analysing", COMPLETED: "Analysis complete", STOPPED: "Stopped", FAILED: "Failed", IDLE: "Not started" };
+  function buildTiles() {
+    const d = st.d, host = $("#camgrid", root);
+    mount(host, html`${d.cams.map((c) => html`<li class="camtile2" data-cam="${c.id}">
+      <div class="camvid" data-focus="${c.id}">
+        ${c.video_url ? raw(`<video muted loop playsinline preload="metadata" autoplay aria-label="${escapeHtml(`Video preview of ${c.name}`)}"></video>`) : ""}
+        <img class="detimg" alt="Latest analysed frame with detections" hidden>
+        <div class="vidmsg">${c.video_url ? "" : d.source === "demo" ? "Simulated camera: no video" : (c.source_type === "FILE" ? "Video unavailable" : "Live source: no browser preview")}</div>
+        <div class="camtags"><span class="badge outline mono">${codeOf(c)}</span>${c.scenario ? html`<span class="badge info">${SCEN[c.scenario] || label(c.scenario)}</span>` : ""}</div>
+        <span class="camstate badge"></span></div>
+      <div class="camcap2"><b>${c.name}</b><span class="muted small">${c.location_name || ""}</span></div>
+      <div class="camlabel muted small">${c.video_label || ""}</div>
+      <div class="camdet small"><span class="detbadge badge"></span><span class="incbadge"></span></div>
+      <div class="camact" role="group" aria-label="${c.name} controls">
+        <button type="button" class="abtn sm" data-vid="toggle" aria-pressed="true">Pause</button>
+        <button type="button" class="abtn sm" data-vid="det" aria-pressed="false" ${c.video_url ? "" : "disabled"} title="Show the latest frame the detector analysed, with boxes">Detections</button>
+        <button type="button" class="abtn sm" data-vid="full" ${c.video_url ? "" : "disabled"}>Full screen</button>
+        <button type="button" class="abtn sm" data-focus="${c.id}">Focus map</button>
+        <button type="button" class="abtn sm" data-camrun="${c.id}" ${canOperate && d.source === "live" ? "" : "disabled"}></button></div></li>`)}`);
+    if (d.source === "live") for (const c of d.cams) {
+      const v = $(`.camtile2[data-cam="${c.id}"] video`, host), src = api.cameraVideoSrc(c);
+      if (v && src) { v.src = src; v.play().catch(() => {}); v.addEventListener("error", () => { const m = v.closest(".camvid").querySelector(".vidmsg"); m.textContent = "Video failed to load"; v.hidden = true; }); }
+    }
+    st.camSig = d.cams.map((c) => c.id).join(",") + d.source;
+  }
   function renderCams() {
-    const d = st.d, act = active();
-    const list = d.cams.map((c) => ({ c, inc: act.filter((i) => i.camera_id === c.id).sort(bySeverity)[0] })).filter(({ c, inc }) => !st.query || [c.name, codeOf(c), inc ? text(inc) : ""].join(" ").toLowerCase().includes(st.query.toLowerCase()))
-      .sort((a, b) => (b.inc ? 1 : 0) - (a.inc ? 1 : 0) || (b.c.monitoring_job_id ? 1 : 0) - (a.c.monitoring_job_id ? 1 : 0)).slice(0, 6);
-    slot("cams", [d.source, st.hlCam, st.query, list.map(({ c, inc }) => [c.id, c.status, c.monitoring_job_id, inc && inc.id, st.snap.get(c.id) ? 1 : 0])], () =>
-      html`${head("Live camera monitoring", d.source === "demo" ? "Simulated cameras: no video" : `${d.cams.filter((c) => c.monitoring_job_id).length} of ${d.cams.length} camera(s) monitoring · latest processed frame`, html`<a class="link-btn" href="#/monitoring">Open monitoring →</a>`)}
-        ${list.length ? html`<ul class="camgrid">${list.map(({ c, inc }) => { const [cls, txt] = camState(c); const img = st.snap.get(c.id);
-          return html`<li class="camtile ${st.hlCam === c.id ? "hl" : ""} ${inc ? `has-inc sev-${inc.severity}` : ""}"><a href="${d.source === "demo" ? "#/cameras" : `#/camera/${c.id}`}" aria-label="${codeOf(c)} ${c.name}, ${txt}${inc ? `, active ${label(inc.incident_type)} incident` : ""}">
-            <div class="camimg">${img ? html`<img src="${img}" alt="Latest processed frame from ${c.name}">` : html`<span>${d.source === "demo" ? "Simulated camera" : c.monitoring_job_id ? "Waiting for first frame…" : cls === "offline" ? "Offline" : "Not monitoring"}</span>`}</div>
-            <div class="camcap"><span><b class="mono">${codeOf(c)}</b> ${c.location_name || c.name}</span><span class="badge ${cls === "monitoring" || cls === "online" ? "ok" : cls === "offline" ? "bad" : "outline"}">${txt}</span></div>
-            ${inc ? html`<div class="camalert">${severityBadge(inc.severity)} ${label(inc.incident_type)} · ${statusText(inc.status).toLowerCase()}</div>` : ""}</a></li>`; })}</ul>`
-          : html`<div class="cctv-note"><b>No cameras</b>No camera matches${st.query ? " the search" : ""}.</div>`}`);
+    const d = st.d, act = active(), q = st.query.toLowerCase();
+    if (st.camSig !== d.cams.map((c) => c.id).join(",") + d.source) buildTiles();
+    const mon = d.cams.filter((c) => c.detection_status === "ANALYSING" || c.monitoring_job_id).length;
+    $("#cams-sub", root).textContent = d.source === "demo" ? "Simulated cameras, no video" : `${d.cams.length} camera(s) · ${mon} analysing · prerecorded or synthetic footage, not live CCTV`;
+    $("#cams-empty", root).innerHTML = String(d.cams.length ? "" : html`<div class="cctv-note"><b>No cameras</b>Press “Start Multi-Hazard Demo” to create the seven demo cameras, or add a camera on the Cameras page.</div>`);
+    for (const c of d.cams) {
+      const li = $(`.camtile2[data-cam="${c.id}"]`, root); if (!li) continue;
+      const inc = act.filter((i) => i.camera_id === c.id).sort(bySeverity)[0], [cls, txt] = camState(c);
+      li.hidden = !!q && ![c.name, codeOf(c), c.scenario || "", inc ? text(inc) : ""].join(" ").toLowerCase().includes(q);
+      li.classList.toggle("hl", st.hlCam === c.id); li.classList.toggle("sel", st.selCam === c.id);
+      li.classList.remove("has-inc", "sev-CRITICAL", "sev-HIGH", "sev-MEDIUM", "sev-LOW");
+      if (inc) li.classList.add("has-inc", `sev-${inc.severity}`);
+      const state = li.querySelector(".camstate"); state.textContent = txt; state.className = `camstate badge ${cls === "offline" ? "bad" : "ok"}`;
+      const det = li.querySelector(".detbadge"), ds = c.detection_status || "IDLE"; det.textContent = DET_TXT[ds] || ds; det.className = `detbadge badge ${ds === "ANALYSING" ? "info" : ds === "FAILED" ? "bad" : "outline"}`;
+      const n = c.active_incidents ?? (inc ? 1 : 0), ib = li.querySelector(".incbadge");
+      ib.innerHTML = String(n ? html`<span class="badge ${inc && inc.severity === "CRITICAL" ? "bad" : "warn"}">${n} active incident${n > 1 ? "s" : ""}${inc ? " · " + label(inc.incident_type) : ""}</span>` : html`<span class="muted">no active incident</span>`);
+      const run = li.querySelector("[data-camrun]"), running = !!c.monitoring_job_id;
+      run.textContent = running ? "Stop camera" : "Start camera"; run.dataset.running = running ? "1" : "";
+      run.dataset.job = c.monitoring_job_id || "";
+    }
   }
   async function refreshSnaps() {
     if (st.d.source !== "live") return;
-    await Promise.all(st.d.cams.filter((c) => c.monitoring_job_id).slice(0, 6).map(async (c) => {
-      try { const u = await api.snapshotUrl(c.monitoring_job_id); const old = st.snap.get(c.id); st.snap.set(c.id, u); if (old) URL.revokeObjectURL(old); st.sigs.cams = null; } catch { /* no frame yet */ }
+    const jobs = (st.d.det && st.d.det.jobs) || [];
+    await Promise.all(st.d.cams.map(async (c) => {
+      if (st.camMode.get(c.id) !== "det") return;
+      const job = jobs.filter((j) => j.camera_id === c.id && j.has_snapshot).sort((a, b) => new Date(b.created_at) - new Date(a.created_at))[0];
+      if (!job) return;
+      try { const u = await api.snapshotUrl(job.id), old = st.detUrl.get(c.id); st.detUrl.set(c.id, u); if (old) URL.revokeObjectURL(old);
+        const img = $(`.camtile2[data-cam="${c.id}"] .detimg`, root); if (img) img.src = u; } catch { /* no frame yet */ }
     }));
+  }
+  function renderHealth() {
+    const d = st.d, m = d.det && d.det.model, h = d.health, clf = m && m.accident_classifier;
+    const row = (k, v, cls = "") => html`<div class="hrow"><span>${k}</span><b class="${cls}">${v}</b></div>`;
+    slot("health", [d.source, m, h && [h.status, h.database, h.active_jobs]], () => d.source !== "live" ? html`${head("System health", "API unreachable")}<div class="cctv-note"><b>No health data</b>The backend could not be reached.</div>` :
+      html`${head("System health", "backend and detection pipeline")}
+        <div class="hlist">${row("API", h && h.status === "ok" ? "Online" : "Unknown", h && h.status === "ok" ? "ok" : "bad")}
+          ${row("Database", h && h.database === "ok" ? "OK" : "Unknown", h && h.database === "ok" ? "ok" : "bad")}
+          ${row("Detector", m ? `${m.detector}${m.is_demo ? " (demo heuristics)" : ""}` : "n/a")}
+          ${row("Trained hazard model", h && h.model_weights_present ? "Loaded" : "Not installed", h && h.model_weights_present ? "ok" : "warn")}
+          ${row("Accident classifier (DenseNet-201 + ANN)", clf ? clf.state : "n/a", clf && clf.state === "ACTIVE" ? "ok" : "warn")}
+          ${row("YOLOv4 vehicle stage", "Not available (weights not published)", "warn")}
+          ${row("Active detection jobs", h ? h.active_jobs : "n/a")}</div>
+        <p class="muted small">${m && m.is_demo ? "Demo mode: detections come from labelled heuristics, not validated models. " : ""}${clf && clf.state === "ACTIVE" ? "Road-accident candidates are confirmed by the reference classifier." : clf ? html`Accident candidates are <b>not</b> confirmed: ${clf.message}` : ""}</p>`);
   }
   function renderRecent() {
     const d = st.d, q = st.query.toLowerCase();
@@ -231,10 +335,10 @@ export async function render(root, ctx = {}) {
     slot("recent", [d.source, st.selected, q, rows.map((i) => [i.id, i.status, i.severity, i.risk_score])], () =>
       html`${head("Recent incidents", `${d.totalIncidents} recorded · latest ${rows.length}`, html`<a class="link-btn" href="#/incidents">All incidents →</a>`)}
         ${rows.length ? html`<div class="table-wrap"><table class="rt"><thead><tr><th>Incident</th><th>Hazard</th><th>Severity</th><th>Camera</th><th>Status</th><th>Detected</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>
-          ${rows.map((i) => html`<tr class="${st.selected === i.id ? "selected" : ""} ${isResolved(i) ? "is-resolved" : ""}"><td class="mono">${incId(i.id)}${i.is_demo ? raw(' <span class="badge demo" title="Demo detector or seeded record">Demo</span>') : ""}</td>
+          ${rows.map((i) => html`<tr class="${st.selected === i.id ? "selected" : ""} ${isResolved(i) ? "is-resolved" : ""}"><td class="mono"><a href="#/incident/${i.id}" title="View details">${incId(i.id)}</a>${i.is_demo ? raw(' <span class="badge demo" title="Demo detector or seeded record">Demo</span>') : ""}</td>
             <td>${label(i.incident_type)}<div class="muted small">${i.location_name || ""}</div></td><td>${severityBadge(i.severity)}</td><td class="mono">${i.camera_id ? codeOf({ id: i.camera_id }) : "—"}</td>
             <td>${statusBadge(i.status)}</td><td title="${fmtTime(i.detection_timestamp)}">${relTime(i.detection_timestamp)}</td>
-            <td class="nowrap"><button type="button" class="abtn sm" data-locate="${i.id}" aria-label="View ${incId(i.id)} on map">Locate</button> <a class="abtn sm" href="#/incident/${i.id}">Details</a></td></tr>`)}</tbody></table></div>`
+            <td class="nowrap"><button type="button" class="abtn sm" data-locate="${i.id}" aria-label="View ${incId(i.id)} on map">Locate</button></td></tr>`)}</tbody></table></div>`
           : html`<div class="cctv-note"><b>No incidents recorded</b>${q ? "Nothing matches the search." : "The backend has no incident records."}</div>`}`);
   }
   function renderAlerts() {
@@ -270,7 +374,7 @@ export async function render(root, ctx = {}) {
   }
   function renderAll() {
     if (!st.d) return;
-    renderDateline(); renderKpis(); renderCurrent(); renderSel(); renderCams(); renderRecent(); renderAlerts(); renderAnalytics(); fillCameraFilter(); drawMap();
+    renderDateline(); renderDemoBar(); renderKpis(); renderCurrent(); renderSel(); renderCams(); renderRecent(); renderHealth(); renderAlerts(); renderAnalytics(); fillCameraFilter(); drawMap();
     const n = mapIncidents().length, act = active().length;
     $("#map-sub", root).textContent = `${n} incident(s) shown (${act} active) · ${st.d.cams.length} camera(s) · ${st.d.locs.filter((l) => l.latitude !== null).length} location(s)${st.d.source === "demo" ? " · demo locations" : " · stored coordinates; seeded locations are illustrative demo locations"}`;
     if (st.d.source === "demo") {
@@ -280,11 +384,20 @@ export async function render(root, ctx = {}) {
   }
 
   // ---------------------------------------------------------------- behaviour
+  const scrollToMap = () => $("#dmap", root).scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   function select(id, centre) {
-    st.selected = id; st.sigs.sel = null; renderSel(); renderRecent(); drawMap();
-    const i = st.d.incidents.find((x) => x.id === id);
-    if (centre && i && !lm.focus(i, st.d.locs)) toast(`${incId(id)} has no stored coordinates, so it is not on the map.`, "info");
-    if (centre) $("#dmap", root).scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    st.selected = id; st.selCam = null; st.sigs.sel = null; renderSel(); renderCams(); renderRecent(); drawMap();
+    const i = st.d.incidents.find((x) => x.id === id), cam = i && i.camera_id ? st.d.cams.find((c) => c.id === i.camera_id) : null;
+    if (centre && i) {
+      const ok = cam && cam.latitude !== null && cam.latitude !== undefined ? lm.focusCamera(cam, st.d.locs, i) : lm.focus(i, st.d.locs);   // an incident is shown at its camera
+      if (!ok) toast(`${incId(id)} has no stored coordinates, so it is not on the map.`, "info");
+      scrollToMap();
+    }
+  }
+  function selectCamera(id, centre) {
+    st.selCam = id; st.selected = null; st.sigs.sel = null; renderSel(); renderCams(); renderRecent(); drawMap();
+    const cam = st.d.cams.find((c) => c.id === id);
+    if (centre && cam) { if (!lm.focusCamera(cam, st.d.locs)) toast(`${codeOf(cam)} has no stored coordinates.`, "info"); scrollToMap(); }
   }
   async function act(kind, id) {
     const i = st.d.incidents.find((x) => x.id === id);
@@ -319,9 +432,44 @@ export async function render(root, ctx = {}) {
     renderAll();
   }
 
+  function videoControl(btn) {
+    const li = btn.closest(".camtile2"), id = Number(li.dataset.cam), v = $("video", li), img = $(".detimg", li);
+    if (btn.dataset.vid === "toggle") { if (!v) return; if (v.paused) { v.play().catch(() => {}); btn.textContent = "Pause"; btn.setAttribute("aria-pressed", "true"); } else { v.pause(); btn.textContent = "Play"; btn.setAttribute("aria-pressed", "false"); } }
+    else if (btn.dataset.vid === "full") { const box = $(".camvid", li); (box.requestFullscreen || box.webkitRequestFullscreen || (() => toast("Full screen is not supported here.", "info"))).call(box); }
+    else if (btn.dataset.vid === "det") {
+      const on = st.camMode.get(id) !== "det"; st.camMode.set(id, on ? "det" : "video"); btn.setAttribute("aria-pressed", String(on));
+      img.hidden = !on; if (v) v.style.visibility = on ? "hidden" : "visible";
+      if (on) refreshSnaps().then(() => { if (!img.src) toast("No analysed frame yet: start the camera first.", "info"); });
+    }
+  }
+  async function runCamera(btn) {
+    const id = Number(btn.closest(".camtile2").dataset.cam); btn.disabled = true;
+    try {
+      if (btn.dataset.running) { await api.stopDetection(btn.dataset.job); toast("Camera stopped", "success"); } else { await api.startDetection(id); toast("Camera started: analysing its clip", "success"); }
+      await refresh();
+    } catch (err) { errorToast(err); } finally { btn.disabled = false; }
+  }
+  async function demoControl(kind) {
+    if (st.d.source !== "live" || st.busyDemo) return;
+    if (kind === "reset" && !(await confirmDialog("Reset the demo? This deletes demo-detector incidents recorded on the seven demo cameras. Manual reports and other cameras are not touched."))) return;
+    st.busyDemo = true; renderDemoBar();
+    try {
+      if (kind === "start") { const r = await api.demoStart(); toast(`Demo started on ${r.started.length} camera(s)${r.skipped.length ? `, ${r.skipped.length} already running or skipped` : ""}`, "success"); }
+      else if (kind === "stop") { const r = await api.demoStop(); toast(`Stopped ${r.stopped.length} camera(s)`, "success"); }
+      else { const r = await api.demoReset(); st.selected = null; st.selCam = null; st.seen = null; toast(`Demo reset: ${r.incidents_removed} demo incident(s) removed`, "success"); }
+      st.sigs = {}; await refresh(); if (ctx.refreshSummary) ctx.refreshSummary();
+    } catch (err) { errorToast(err); } finally { st.busyDemo = false; st.sigs.demobar = null; if (st.d) renderDemoBar(); }
+  }
+
   const onClick = async (e) => {
     const t = e.target;
     const loc = t.closest("[data-locate]"); if (loc) return select(Number(loc.dataset.locate), true);
+    const vc = t.closest("[data-viewcam]"); if (vc) { selectCamera(Number(vc.dataset.viewcam), true); return; }
+    const fc = t.closest("[data-focus]"); if (fc) return selectCamera(Number(fc.dataset.focus), true);
+    const tr = t.closest("[data-track]"); if (tr) { const id = Number(tr.dataset.track); st.trackCam = st.trackCam === id ? null : id; st.sigs.sel = null; renderSel(); drawMap(); return; }
+    const vb = t.closest("[data-vid]"); if (vb) return videoControl(vb);
+    const cr = t.closest("[data-camrun]"); if (cr) return runCamera(cr);
+    const dm = t.closest("[data-demo]"); if (dm) return demoControl(dm.dataset.demo);
     const a = t.closest("[data-act]"); if (a) return act(a.dataset.act, Number(a.dataset.id));
     const al = t.closest("[data-ack-alert]");
     if (al) { al.disabled = true; try { await api.acknowledge(al.dataset.ackAlert); toast("Alert acknowledged", "success"); await refresh(); if (ctx.refreshSummary) ctx.refreshSummary(); } catch (err) { errorToast(err); al.disabled = false; } return; }
@@ -342,7 +490,7 @@ export async function render(root, ctx = {}) {
   st.timer = setInterval(() => { if (!st.forceDemo && !document.hidden) refresh().catch(() => {}); }, POLL_MS);
   return () => {
     clearInterval(st.timer); clearTimeout(st.hlTimer); window.removeEventListener("sxsearch", onSearch);
-    st.ev.forEach((u) => u && URL.revokeObjectURL(u)); st.snap.forEach((u) => u && URL.revokeObjectURL(u));
+    st.ev.forEach((u) => u && URL.revokeObjectURL(u)); st.snap.forEach((u) => u && URL.revokeObjectURL(u)); st.detUrl.forEach((u) => u && URL.revokeObjectURL(u));
     delete document.body.dataset.demoCounts; lm.destroy();
   };
 }

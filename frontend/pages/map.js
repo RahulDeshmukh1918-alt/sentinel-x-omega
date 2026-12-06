@@ -83,7 +83,7 @@ export async function render(root, { param }) {
     data: { locations: [], cameras: [], incidents: [], total: 0, truncated: false },
     evidence: new Map(),   // incident id -> object URL (or null when none stored)
     panelSig: null,
-    f: { severity: "", status: "ACTIVE", camera: "" },
+    f: { severity: "", status: "ACTIVE", camera: "" }, trackCam: null,
   };
 
   mount(root, html`<section class="card map-card"><div class="card-head map-head"><div><h2>Incident map</h2>
@@ -307,15 +307,20 @@ export async function render(root, { param }) {
       const [cls, text] = camState(c);
       const loc = locOf(c.location_id);
       const open = incidents.filter((i) => i.camera_id === c.id);
-      const sig = JSON.stringify(["c", c.id, c.status, c.monitoring_job_id, open.map((i) => [i.id, i.severity])]);
+      const sig = JSON.stringify(["c", c.id, c.status, c.monitoring_job_id, c.detection_status, c.last_seen_at, st.trackCam === c.id, open.map((i) => [i.id, i.severity, i.status])]);
       if (sig === st.panelSig) return;
       st.panelSig = sig;
       panel.innerHTML = String(html`${back}
         <div class="pl-title"><span class="cam-pin cam-${cls}">${raw(CAMERA_SVG)}</span><h3>${camCode(c.id)} · ${c.name}</h3></div>
         <div class="btn-row"><span class="badge ${cls === "monitoring" || cls === "online" ? "ok" : cls === "offline" ? "bad" : "outline"}">${text}</span>
           <span class="badge outline">${sourceTag(c)}</span></div>
+        ${c.video_url ? raw(`<video class="pl-video" controls muted loop playsinline autoplay aria-label="${escapeHtml(`Video of ${c.name}`)}"></video>`) : ""}
+        ${c.video_label ? html`<div class="muted small">${c.video_label}</div>` : ""}
         <dl class="kv pl-kv">
-          <dt>Location</dt><dd>${loc ? loc.name : "not assigned"}</dd>
+          <dt>Location</dt><dd>${c.address || (loc ? loc.name : "not assigned")}</dd>
+          <dt>Coordinates</dt><dd class="mono">${c.latitude !== null && c.latitude !== undefined ? `${c.latitude.toFixed(4)}, ${c.longitude.toFixed(4)}` : "not set"}${c.is_demo ? " · demo placement" : ""}</dd>
+          ${c.scenario ? html`<dt>Demo scenario</dt><dd>${label(c.scenario)}</dd>` : ""}
+          <dt>Detection</dt><dd>${label(c.detection_status || "IDLE")}${c.detection_method ? html`<div class="muted small">${c.detection_method}</div>` : ""}</dd>
           <dt>Last heartbeat</dt><dd>${c.last_seen_at ? relTime(c.last_seen_at) : "never"}</dd>
           <dt>${st.view === "active" ? "Active incidents" : "Incidents in period"}</dt><dd>${open.length}</dd>
         </dl>
@@ -324,7 +329,10 @@ export async function render(root, { param }) {
         <div class="btn-row pl-acts">
           ${canOperate ? (c.monitoring_job_id ? html`<button class="btn danger sm" data-stop="${c.monitoring_job_id}">Stop monitoring</button>`
             : html`<button class="btn primary sm" data-start="${c.id}">Start monitoring</button>`) : ""}
+          <button class="btn sm" data-track-cam="${c.id}" aria-pressed="${st.trackCam === c.id}">${st.trackCam === c.id ? "Stop tracking" : "Track camera"}</button>
           <a class="btn sm" href="#/camera/${c.id}">Camera details</a></div>`);
+      const v = $("video.pl-video", panel), src = api.cameraVideoSrc(c);
+      if (v && src) { v.src = src; v.play().catch(() => {}); }
       return;
     }
 
@@ -423,6 +431,10 @@ export async function render(root, { param }) {
         + `${hz ? ` · ${label(hz).toLowerCase()} only` : ""} · ${nCams} camera(s), ${monitoring} monitoring · ${locations.length} location(s) · refreshes every 5 s`;
     }
     await renderPanel();
+    if (st.trackCam && st.map) {                                   // follow the tracked camera
+      const c = cameras.find((x) => x.id === st.trackCam), p = c && c.latitude !== null && c.latitude !== undefined ? [c.latitude, c.longitude] : null;
+      if (p && st.map.distance(st.map.getCenter(), p) > 5) st.map.panTo(p, { animate: false });
+    }
   }
   const reload = () => { st.sig = null; st.panelSig = null; return refresh().catch(errorToast); };
 
@@ -443,6 +455,8 @@ export async function render(root, { param }) {
       if (st.view !== "active" && !st.data.incidents.some((i) => i.id === id && ACTIVE.includes(i.status))) { location.hash = `#/incident/${id}`; return; }
       return select({ kind: "incident", id }, { centre: true });
     }
+    const tc = t.closest("[data-track-cam]");
+    if (tc) { const id = Number(tc.dataset.trackCam); st.trackCam = st.trackCam === id ? null : id; st.panelSig = null; return refresh().catch(errorToast); }
     const pc = t.closest("[data-pick-cam]");
     if (pc) return select({ kind: "camera", id: Number(pc.dataset.pickCam) }, { centre: true });
     const pl = t.closest("[data-pick-loc]");

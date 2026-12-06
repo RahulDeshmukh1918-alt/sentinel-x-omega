@@ -104,7 +104,7 @@ class Settings(BaseModel):
     # (comma-separated). The computer-generated sample crash is rejected by the classifier, which was
     # trained on real CCTV, so it is skipped by default; real footage is always confirmed.
     accident_classifier_skip_cameras: str = ""
-    accident_classifier_skip_sources: str = "synthetic_accident_demo.mp4"
+    accident_classifier_skip_sources: str = "synthetic_accident_demo.mp4,synthetic_accident_demo.webm"
     # Hazards a camera checks when started without an explicit choice: "Camera name=HAZARD,HAZARD; Other=..."
     # Highway Junction plays real road footage on which the demo fire-colour heuristic raises false fires.
     camera_hazards: str = "Highway Junction=ROAD_ACCIDENT"
@@ -145,7 +145,7 @@ class Settings(BaseModel):
     upload_dir: str = "data/uploads"
     sample_video_dir: str = "data/sample_videos"
     keep_uploaded_videos: bool = False  # uploaded footage is deleted after analysis by default
-    max_concurrent_jobs: int = Field(default=2, ge=1, le=16)
+    max_concurrent_jobs: int = Field(default=8, ge=1, le=16)   # the 7-camera demo runs all cameras at once
     snapshot_every_n_processed: int = Field(default=3, ge=1)
     # Pace FILE sources at their recorded frame rate so a dashboard demo plays like a live feed.
     # Off by default (tests and the CLI analyse files as fast as possible).

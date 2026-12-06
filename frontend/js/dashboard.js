@@ -1,4 +1,5 @@
 // Shared UI building blocks: safe HTML templating, badges, formatters, charts, modal, toasts.
+import { CAM_CODES } from "./api.js";
 
 const ESC = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 export const escapeHtml = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ESC[c]);
@@ -138,7 +139,7 @@ export function modelBanner(model) {
 // ---------- small domain helpers ----------
 export const SEV_RANK = { CRITICAL: 4, HIGH: 3, MEDIUM: 2, LOW: 1 };
 export const ACTIVE = ["OPEN", "ACKNOWLEDGED", "IN_PROGRESS"];
-export const camCode = (id) => (id ? `CAM-${String(id).padStart(3, "0")}` : "—");
+export const camCode = (id) => (id ? CAM_CODES.get(id) || `CAM-${String(id).padStart(3, "0")}` : "—");
 export const bySeverityThenTime = (a, b) => (SEV_RANK[b.severity] - SEV_RANK[a.severity])
   || (new Date(b.detection_timestamp) - new Date(a.detection_timestamp));
 export function timeHMS(iso) {

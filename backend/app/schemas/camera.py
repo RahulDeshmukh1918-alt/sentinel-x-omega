@@ -54,12 +54,29 @@ class CameraOut(BaseModel):
     created_at: UTCDateTime
     updated_at: UTCDateTime
     monitoring_job_id: str | None = None
+    # demo / map fields
+    code: str | None = None
+    address: str | None = None
+    latitude: float | None = None
+    longitude: float | None = None
+    scenario: str | None = None            # hazard the clip is meant to show (demo cameras)
+    is_demo: bool = False
+    video_url: str | None = None           # browser-playable clip served by GET /cameras/{id}/video
+    video_available: bool = False
+    video_label: str | None = None         # what the footage really is (synthetic / real recorded clip / live)
+    detection_status: str = "IDLE"         # ANALYSING | COMPLETED | STOPPED | FAILED | IDLE
+    detection_method: str | None = None    # how this camera's hazard is detected, and whether it is a trained model
+    active_incidents: int = 0
 
     @classmethod
-    def from_camera(cls, cam, job_id: str | None = None) -> "CameraOut":
+    def from_camera(cls, cam, job_id: str | None = None, **extra) -> "CameraOut":
         return cls(
             id=cam.id, name=cam.name, source_type=cam.source_type, source_display=mask_credentials(cam.source_uri),
             location_id=cam.location_id, location_name=cam.location.name if cam.location else None,
             status=cam.status, last_seen_at=cam.last_seen_at, last_error=cam.last_error,
             created_at=cam.created_at, updated_at=cam.updated_at, monitoring_job_id=job_id,
+            code=cam.code, address=cam.location.address if cam.location else None,
+            latitude=cam.location.latitude if cam.location else None,
+            longitude=cam.location.longitude if cam.location else None,
+            scenario=cam.scenario, is_demo=cam.is_demo, **extra,
         )

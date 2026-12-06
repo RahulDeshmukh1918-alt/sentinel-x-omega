@@ -78,7 +78,7 @@ export class LiveMap {
   }
 
   /** Redraw markers from the data. Cheap enough to call on every poll; the map view (zoom/pan) is left alone. */
-  update({ incidents, cameras, locations, selectedId = null, highlightCam = null, showResolved = false }) {
+  update({ incidents, cameras, locations, selectedId = null, highlightCam = null, showResolved = false, trackCam = null }) {
     if (!this.map) return;
     const L = window.L;
     this.last = { incidents, cameras, locations };
@@ -117,10 +117,31 @@ export class LiveMap {
         this.markers.set(`inc${i.id}`, m);
       });
     }
+    if (trackCam !== null && trackCam !== undefined) {              // follow a tracked camera: keep it centred, zoom untouched
+      const c = cameras.find((x) => x.id === trackCam), at = c && this.camLatLng(c, locations);
+      if (at && this.map.distance(this.map.getCenter(), at) > 5) this.map.panTo(at, { animate: false });
+    }
     if (!this.fitted && located.length) {
       this.fitted = true;
       this.map.fitBounds(L.latLngBounds(located.map((l) => [l.latitude, l.longitude])), { padding: [60, 60], maxZoom: 14, animate: false });
     }
+  }
+
+  /** Stored coordinates of a camera: its own, else its location's. null when neither has any. */
+  camLatLng(cam, locations) {
+    if (cam.latitude !== null && cam.latitude !== undefined && cam.longitude !== null) return [cam.latitude, cam.longitude];
+    const loc = locations.find((l) => l.id === cam.location_id);
+    return loc && loc.latitude !== null && loc.latitude !== undefined ? [loc.latitude, loc.longitude] : null;
+  }
+
+  /** Fly to a camera's stored coordinates and open its tooltip (or the tooltip of ``incident`` if given). */
+  focusCamera(cam, locations, incident = null) {
+    const at = this.map && this.camLatLng(cam, locations);
+    if (!at) return false;
+    this.map.setView(at, Math.max(this.map.getZoom(), 15), { animate: false });
+    const m = (incident && this.markers.get(`inc${incident.id}`)) || this.markers.get(`cam${cam.id}`);
+    if (m) m.openTooltip();
+    return true;
   }
 
   /** Centre on an incident's stored location and open its tooltip. Returns false when it has no coordinates. */

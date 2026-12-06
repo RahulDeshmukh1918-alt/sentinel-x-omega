@@ -13,6 +13,7 @@ from backend.app.core.validators import SourceValidationError, safe_path_within,
 from backend.app.database.connection import get_db
 from backend.app.models import Camera, Location, User
 from backend.app.schemas.detection import DetectionStatusOut, JobOut, StartDetectionRequest, StopDetectionRequest
+from backend.app.services.demo_service import start_camera_job
 from backend.app.services.detection_service import DetectionJobManager, model_status_summary
 
 router = APIRouter(prefix="/detection", tags=["detection"])
@@ -89,15 +90,7 @@ def start_detection(body: StartDetectionRequest, db: Session = Depends(get_db),
     cam = db.get(Camera, body.camera_id)
     if cam is None:
         raise not_found("camera", body.camera_id)
-    uri = cam.source_uri
-    if cam.source_type == SourceType.FILE:
-        try:
-            uri = str(safe_path_within(settings.sample_video_path, cam.source_uri))
-        except SourceValidationError as exc:
-            raise AppError(422, "INVALID_CAMERA_SOURCE", str(exc))
-    job = jobs.submit(kind="camera", source_type=cam.source_type, source_uri=uri, source_label=cam.name,
-                      camera_id=cam.id, hazards=body.hazards or settings.camera_hazard_map.get(cam.name),
-                      confirm_collisions=settings.confirms_collisions_for(cam.name, cam.source_type.value, cam.source_uri))
+    job = start_camera_job(settings, jobs, cam, body.hazards)
     return JobOut(**job.as_dict())
 
 

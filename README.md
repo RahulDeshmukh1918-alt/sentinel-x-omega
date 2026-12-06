@@ -120,7 +120,7 @@ sentinel-x-omega/
 ├── ml/                       # training/, evaluation/, models/ (weights, git-ignored)
 ├── data/                     # sample_videos/, test_data/, uploads/ (contents git-ignored)
 ├── docs/                     # architecture/, api/, database/, testing/
-├── scripts/                  # run_demo.py, setup/{init_db,create_admin,seed_demo,generate_sample_video,generate_accident_video}.py
+├── scripts/                  # run_demo.py, setup/{init_db,create_admin,seed_demo,generate_sample_video,generate_accident_video,generate_hazard_videos,fetch_real_clips}.py
 └── tests/                    # unit/, integration/, system/
 ```
 
@@ -155,7 +155,7 @@ python -c "import secrets; print(secrets.token_urlsafe(48))"   # paste into JWT_
 ```bash
 python scripts/setup/init_db.py                                  # create tables
 python scripts/setup/create_admin.py --email admin@example.com --name "Admin"   # prompts for password
-python scripts/setup/seed_demo.py                                # demo locations + cameras + synthetic fire & accident clips
+python scripts/setup/seed_demo.py                                # the seven demo cameras (CAM-001..007) + synthetic hazard clips
 uvicorn backend.app.main:app --reload                            # http://localhost:8000
 ```
 
@@ -195,6 +195,55 @@ after **Show illustrative demo data**, does the page show a fixed demo set label
 `frontend/incident-map.html` is a standalone tracking map (Leaflet, OpenStreetMap tiles, 5 s polling,
 tracking log, *Auto-track new*, *Track on map*, Acknowledge via `PATCH /api/v1/incidents/{id}`); open it from
 the Overview or at `/incident-map.html` while signed in (it reuses the dashboard session token).
+
+### Seven-camera smart-city demo
+
+`python scripts/setup/seed_demo.py` (idempotent; the dashboard's **Start Multi-Hazard Demo** does the same) creates
+seven **demonstration** cameras at Pune locations (coordinates checked against OpenStreetMap place lookups; no CCTV
+hardware exists there) in the normal cameras/locations tables:
+
+| Camera | Location | Scenario | Clip played | Detection |
+|---|---|---|---|---|
+| CAM-001 | Pune Junction area (18.5290, 73.8735) | Fire | `demo_fire_a.webm` (synthetic) | demo flame-colour heuristic |
+| CAM-002 | Hinjewadi Phase 1 (18.5925, 73.7389) | Smoke | `demo_smoke_a.webm` (synthetic) | demo grey-motion heuristic |
+| CAM-003 | Wakad Junction (18.5924, 73.7612) | Road accident | `team_V4.mp4` (real CCTV clip) | motion + AABB candidates, confirmed by the team DenseNet-201 + ANN classifier |
+| CAM-004 | Kharadi IT Park area (18.5541, 73.9516) | Electrical hazard | `demo_spark.webm` (synthetic) | demo flicker/flash heuristic |
+| CAM-005 | Baner Road (18.5595, 73.7899) | Fire | `demo_fire_b.webm` (synthetic) | demo flame-colour heuristic |
+| CAM-006 | University Road (18.5528, 73.8266) | Road accident | `team_V7.mp4` (real CCTV clip) | as CAM-003 |
+| CAM-007 | Hadapsar area (18.5270, 73.9278) | Smoke | `demo_smoke_b.webm` (synthetic) | demo grey-motion heuristic |
+
+The synthetic clips are generated on first use by `scripts/setup/generate_hazard_videos.py` (VP8 `.webm`, so
+browsers can play them; git-ignored). The two accident cameras need the team's real clips
+(`fetch_real_clips.py`); without them they fall back to a synthetic crash that the classifier rejects.
+Each camera's clip is a **prerecorded or synthetic video, never a live feed**, and the dashboard says so.
+
+Dashboard controls (operators): **Start Multi-Hazard Demo** (seed if needed, then analyse all seven clips through
+the normal pipeline; real-time playback, about two minutes), **Stop Demo**, **Reset Demo** (deletes only
+demo-detector incidents recorded on the seven demo cameras; manual reports, model incidents and other cameras
+stay) and per-camera **Start/Stop camera**. Each tile has Pause/Play, full screen, a *Detections* view (the latest
+frame the detector actually analysed, with its boxes) and *Focus map*. Selecting a camera, an incident marker or a
+table row focuses the map on the camera's stored coordinates; *Track camera* keeps it centred.
+
+Endpoints added: `GET /cameras/{id}/video` (Range-capable clip; also accepts `?access_token=` because `<video>`
+cannot send headers), `GET /demo/status`, `POST /demo/seed|start|stop|reset`. Camera responses now carry `code`,
+`address`, `latitude`, `longitude`, `scenario`, `is_demo`, `video_url`, `video_label`, `detection_status`,
+`detection_method` and `active_incidents`; incidents carry `camera_code`, `latitude` and `longitude`. Older databases
+get the three new camera columns added in place at start-up. `MAX_CONCURRENT_JOBS` must be at least 7 (default 8).
+
+What is and is not a trained model: **no trained fire, smoke or electrical model is installed**; those three
+scenarios use labelled demo heuristics (colour, grey-motion, flash) that any look-alike can fool. For road
+accidents the reference pipeline is YOLOv4 vehicle detection, an AABB collision test, a crop, DenseNet-201 features
+and an ANN. Present here: the AABB test, the crop/DenseNet-201/ANN classifier and its weights. **Not present: the
+YOLOv4 weights** (the reference repository does not publish them), so vehicles are proposed by a motion heuristic
+instead, and the dashboard's health panel says so. Incident confidences are those scores, not calibrated
+probabilities, and nothing here measures real-world detection performance.
+
+Map: the dashboard and Map page use Leaflet with OpenStreetMap, dark and Esri satellite layers. The God's Eye View
+project (MIT, CesiumJS globe) was inspected; its behaviours that fit a 2-D map (satellite imagery, fly-to focus,
+camera tracking, selection-driven focus) are implemented here, but its code and public data layers (flights,
+ships, satellites, public cameras) are **not** embedded. A Cesium 3-D globe could not be verified in the headless
+test browser, so it was left out rather than shipped untested. Any future public-data layer must stay visually
+and in the API separate from SENTINEL-X detections.
 
 Pages (layout follows the design-review deck): Overview · Live Monitoring · Incidents ·
 Incident detail · Alerts (alert desk) · Cameras (camera network) · Response (response guide) ·
@@ -270,20 +319,20 @@ accident, and the incident's confidence is that score. Install it with
 ```bash
 pip install -r requirements-accident.txt          # TensorFlow
 python scripts/setup/fetch_accident_classifier.py # model + DenseNet weights, hash-verified, into ml/models/
-python scripts/setup/fetch_real_clips.py          # optional: team's real accident clips for Highway Junction
+python scripts/setup/fetch_real_clips.py          # optional: team's real accident clips for CAM-003 / CAM-006
 ```
 
 `GET /api/v1/detection/status` reports `model.accident_classifier.state` (`ACTIVE`, `OFF` or
 `UNAVAILABLE` with the reason), and the dashboard banner says when it is active. Without TensorFlow or
 the files, the app behaves exactly as before. A trained YOLO model replaces the demo path, classifier included.
 
-**Real accident clips on the Highway Junction camera.** `python scripts/setup/fetch_real_clips.py`
+**Real accident clips on the road-accident demo cameras.** `python scripts/setup/fetch_real_clips.py`
 installs three real CCTV clips from the team's repository (V4, V7, V10 at the pinned commit, SHA-256
 checked; `--from <back_end folder>` copies a local clone instead) and the playlist
 `data/sample_videos/real_accidents.m3u`. A FILE camera may point at an `.m3u` playlist: its clips play
 back to back as one stream (frame numbers and video time continue; the job's `current_clip` names the
 clip), and at each cut open tracks end and the detector's motion history starts afresh. `seed_demo.py`
-gives `Highway Junction` the playlist when the clips are installed, otherwise the computer-generated
+gives CAM-003 / CAM-006 their clips (V4 / V7) when installed, otherwise the computer-generated
 crash. They are recorded footage played as a camera, not a live installation.
 
 Measured on one run (CPU, classifier active): a road accident was confirmed in each of the three clips
@@ -304,16 +353,27 @@ parameters, not validated predictions**. To train a real model see [ml/README.md
 
 ## 15. Demo instructions
 
+**Seven-camera demo (fastest tour)**
+
+1. `python scripts/setup/fetch_accident_classifier.py` and `python scripts/setup/fetch_real_clips.py` once (optional but
+   needed for the accident cameras to confirm real crashes), then start the server (section 10) and sign in as an
+   OPERATOR or ADMIN.
+2. On **Overview** press **Start Multi-Hazard Demo**. The seven demo cameras appear with video previews, switch to
+   *Analysing*, and over about two minutes each raises one incident of its own scenario. They appear on the map at
+   their camera's coordinates, in **Current Active Incident**, the recent list and the alert panel, with a toast.
+3. Click a camera marker or tile: details, video, detection method and active incidents; **Focus map** / **Track
+   camera**. Click an incident marker: its details with **View Camera**, **Acknowledge**, **Mark Resolved**.
+4. **Reset Demo** removes only the demo incidents; run it again as often as you like.
+
 **Dashboard demo**
 
 1. Complete steps 9–10 (including `seed_demo.py`). Keep `FILE_PLAYBACK_REALTIME=true` from
    `.env.example` so the 12-second sample plays at its own speed, like a live feed.
 2. Open http://localhost:8000 and sign in as an OPERATOR or ADMIN. The status bar shows
    **System online · AI detection idle · Demo mode**; the sidebar shows **Simulation mode**.
-3. **Live Monitoring** → **Start** on CAM-001 "Demo Feed - Synthetic". The status bar switches to
-   *AI detection active* and the tile shows the analysed frames. The one-frame flash at 1 s is
-   ignored; the persistent orange blob from 3 s is confirmed as **one** FIRE incident (tagged
-   *Demo*). It appears in the incident queue as HIGH and escalates to CRITICAL as evidence builds.
+3. **Live Monitoring** → **Start** on CAM-001 (Pune Junction, a synthetic fire clip). The status bar switches to
+   *AI detection active* and the tile shows the analysed frames. The persistent flame-coloured blob is
+   confirmed as **one** FIRE incident (tagged *Demo*). It appears in the incident queue as HIGH and escalates to CRITICAL as evidence builds.
 4. Select it in the queue: severity, risk score, confidence, camera, suggested department, the
    **evidence frame** (the annotated frame that confirmed it) and the audit history are shown.
    Click **Acknowledge** — the incident and its alerts are acknowledged and the audit history
@@ -328,10 +388,9 @@ parameters, not validated predictions**. To train a real model see [ml/README.md
 
 **Road-accident demo and incident map**
 
-1. **Live Monitoring** → **Start** on the **Highway Junction** camera (a synthetic junction clip,
-   labelled *Sample clip · synthetic*). Two cars brush past each other at ~1.2 s — a near miss that is
-   ignored — and a car hits another in the junction at 4 s; both stop. That becomes **one**
-   ROAD_ACCIDENT incident (tagged *Demo*) with Ambulance / EMS and Traffic Police recommendations.
+1. **Live Monitoring** → **Start** on **CAM-003 Wakad Junction** (the team's real V4 CCTV clip, labelled as a
+   prerecorded clip). The collision candidate is confirmed by the accident classifier at about 1.8 s. That becomes
+   **one** ROAD_ACCIDENT incident (tagged *Demo*) with Ambulance / EMS and Traffic Police recommendations.
 2. Use the **All hazards / Fire / Road accident** filter on the incident queue. The same choice
    applies on **Alerts** and the **Incident Map** (it is remembered in the browser). Filtering only
    changes what is shown.

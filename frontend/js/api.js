@@ -82,6 +82,11 @@ async function request(method, path, { body, form, query, raw } = {}) {
   return res.json();
 }
 
+/** Display codes of the seeded demo cameras (id -> "CAM-001"), learned from API responses; see camCode(). */
+export const CAM_CODES = new Map();
+const learnCodes = (cams) => { for (const c of cams || []) if (c.id && c.code) CAM_CODES.set(c.id, c.code); return cams; };
+const learnIncidentCodes = (page) => { for (const i of (page && page.items) || []) if (i.camera_id && i.camera_code) CAM_CODES.set(i.camera_id, i.camera_code); return page; };
+
 export const api = {
   login: (email, password) => request("POST", "/auth/login", { form: new URLSearchParams({ username: email, password }) }),
   me: () => request("GET", "/auth/me"),
@@ -90,15 +95,15 @@ export const api = {
   config: () => request("GET", "/system/config"),
   logs: (query) => request("GET", "/system/logs", { query }),
 
-  cameras: () => request("GET", "/cameras"),
-  camera: (id) => request("GET", `/cameras/${id}`),
+  cameras: () => request("GET", "/cameras").then(learnCodes),
+  camera: (id) => request("GET", `/cameras/${id}`).then((c) => { learnCodes([c]); return c; }),
   createCamera: (data) => request("POST", "/cameras", { body: data }),
   updateCamera: (id, data) => request("PUT", `/cameras/${id}`, { body: data }),
   deleteCamera: (id) => request("DELETE", `/cameras/${id}`),
   locations: () => request("GET", "/locations"),
   createLocation: (data) => request("POST", "/locations", { body: data }),
 
-  incidents: (query) => request("GET", "/incidents", { query }),
+  incidents: (query) => request("GET", "/incidents", { query }).then(learnIncidentCodes),
   incident: (id) => request("GET", `/incidents/${id}`),
   reportIncident: (data) => request("POST", "/incidents", { body: data }),
   updateIncident: (id, data) => request("PATCH", `/incidents/${id}`, { body: data }),
@@ -109,6 +114,12 @@ export const api = {
   acknowledge: (id) => request("PATCH", `/alerts/${id}/acknowledge`),
 
   detectionStatus: () => request("GET", "/detection/status"),
+  demoStatus: () => request("GET", "/demo/status"),
+  demoStart: () => request("POST", "/demo/start"),
+  demoStop: () => request("POST", "/demo/stop"),
+  demoReset: () => request("POST", "/demo/reset"),
+  /** URL for a <video> tag (which cannot send headers): the bearer token travels as ?access_token=. */
+  cameraVideoSrc: (cam) => (cam.video_url ? `${apiBase()}${cam.video_url}?access_token=${encodeURIComponent(session.token || "")}` : null),
   startDetection: (cameraId) => request("POST", "/detection/start", { body: { camera_id: cameraId } }),
   stopDetection: (jobId) => request("POST", "/detection/stop", { body: { job_id: jobId } }),
   job: (id) => request("GET", `/detection/jobs/${id}`),

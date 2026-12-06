@@ -8,7 +8,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from pathlib import Path
 
-from sqlalchemy import create_engine, event, text
+from sqlalchemy import create_engine, event, inspect, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
@@ -93,6 +93,33 @@ def init_db() -> None:
     from backend.app import models  # noqa: F401  (registers tables)
 
     models.Base.metadata.create_all(bind=get_engine())
+    _add_missing_columns()
+
+
+# Columns added after the first release. create_all() never alters an existing table, so databases created by an
+# earlier version get these added in place (additive and idempotent; SQLite and other SQL dialects accept the DDL).
+_ADDED_COLUMNS = {
+    "cameras": {
+        "code": "VARCHAR(20)",
+        "scenario": "VARCHAR(32)",
+        "is_demo": "BOOLEAN NOT NULL DEFAULT 0",
+    },
+}
+
+
+def _add_missing_columns() -> None:
+    engine = get_engine()
+    inspector = inspect(engine)
+    for table, columns in _ADDED_COLUMNS.items():
+        if not inspector.has_table(table):
+            continue
+        existing = {c["name"] for c in inspector.get_columns(table)}
+        with engine.begin() as conn:
+            for name, ddl in columns.items():
+                if name not in existing:
+                    conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}"))
+            if table == "cameras":
+                conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_cameras_code ON cameras (code)"))
 
 
 def check_database() -> bool:
