@@ -214,6 +214,12 @@ OpenStreetMap map and says so on the map; nothing imitates Google Maps.
    This app has no Vite/build step, so there is no `VITE_` variable: the backend serves the key to the page through
    `GET /api/v1/map-config`. A browser key is public by design, which is why step 4 matters.
 
+`VITE_GOOGLE_MAPS_API_KEY` is also accepted as an alias (it is read by the backend, not a Vite build). There is no Docker setup
+in this repository; the server reads `.env` (or real environment variables) once at start-up, so **restart it after editing**.
+Server log line at start-up (never the key itself): `Google Maps key: configured|NOT configured; map provider: …`.
+`MAP_PROVIDER=auto` (default) uses Google when a key is set and otherwise OpenStreetMap with a visible message;
+`MAP_PROVIDER=google` never falls back (a missing or rejected key shows an error in the map area); `MAP_PROVIDER=osm` forces OpenStreetMap.
+
 If the key is wrong, restricted for another site, the API is not enabled or billing is off, the map area shows
 Google's reason and falls back to OpenStreetMap. Marker coordinates always come from the backend (cameras table).
 

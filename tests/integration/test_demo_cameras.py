@@ -158,3 +158,22 @@ def test_map_config_is_osm_without_a_key_and_google_with_one(client, settings):
     finally:
         client.app.dependency_overrides.pop(get_app_settings, None)
     assert body["provider"] == "google" and body["google_maps_api_key"] == "browser-key"
+
+
+def test_map_provider_modes_and_vite_alias(client, settings):
+    from backend.app.api.deps import get_app_settings
+    from backend.app.core.config import load_settings
+
+    def cfg(**upd):
+        client.app.dependency_overrides[get_app_settings] = lambda: settings.model_copy(update=upd)
+        try:
+            return client.get(f"{API}/map-config").json()
+        finally:
+            client.app.dependency_overrides.pop(get_app_settings, None)
+
+    assert cfg(map_provider="google")["provider"] == "google" and cfg(map_provider="google")["strict"] is True      # no key: strict error, no OSM
+    assert cfg(map_provider="google")["google_maps_api_key"] is None
+    assert cfg(map_provider="osm", google_maps_api_key="k")["provider"] == "osm"
+    assert cfg(google_maps_api_key="k")["strict"] is False
+    assert load_settings(env={"VITE_GOOGLE_MAPS_API_KEY": " vk "}, dotenv_path=settings.sample_video_path / "none.env").google_maps_api_key == "vk"
+    assert load_settings(env={"GOOGLE_MAPS_API_KEY": "gk", "VITE_GOOGLE_MAPS_API_KEY": "vk"}, dotenv_path=settings.sample_video_path / "none.env").google_maps_api_key == "gk"

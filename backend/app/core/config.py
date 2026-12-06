@@ -85,6 +85,10 @@ class Settings(BaseModel):
     # Google Maps JavaScript API browser key (optional). Restrict it by HTTP referrer in Google Cloud; it is sent to the
     # browser by GET /api/v1/map-config, so never put a server-side/unrestricted key here. Empty = OpenStreetMap map.
     google_maps_api_key: str = ""
+    # auto: Google when a key is set, otherwise OpenStreetMap with a visible "not configured" message.
+    # google: Google only - a missing/rejected key shows an error in the map area and never falls back to OpenStreetMap.
+    # osm: always OpenStreetMap.
+    map_provider: Literal["auto", "google", "osm"] = "auto"
     auto_create_tables: bool = True
 
     # --- database --------------------------------------------------------
@@ -337,7 +341,10 @@ def load_settings(env: dict[str, str] | None = None, dotenv_path: Path | None = 
         key = name.upper()
         if key in source:
             data[name] = _coerce(name, source[key])
+    if not data.get("google_maps_api_key") and source.get("VITE_GOOGLE_MAPS_API_KEY", "").strip():
+        data["google_maps_api_key"] = source["VITE_GOOGLE_MAPS_API_KEY"].strip()      # accepted alias (this app has no Vite build)
     settings = Settings.model_validate(data)
+    logger.info("Google Maps key: %s; map provider: %s", "configured" if settings.google_maps_api_key.strip() else "NOT configured", settings.map_provider)
     if settings.jwt_secret_key == DEFAULT_JWT_SECRET:
         logger.warning("JWT_SECRET_KEY is using the placeholder value; set it in .env")
     return settings

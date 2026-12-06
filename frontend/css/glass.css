@@ -598,3 +598,5 @@ html, body { overflow-x: hidden; }
 .gm-pop .gm-actions { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
 .gm-pop .gm-actions button { font: inherit; font-weight: 600; padding: 6px 10px; border-radius: 7px; border: 1px solid #2a5bd7; background: #2a5bd7; color: #fff; cursor: pointer; }
 .gm-pop .gm-actions button:disabled { opacity: 0.45; cursor: not-allowed; }
+.map-fail { height: 100%; min-height: 200px; display: flex; flex-direction: column; gap: 6px; align-items: center; justify-content: center; text-align: center; padding: 20px; color: var(--text, #e6edf7); background: #0a1222; }
+.map-fail b { color: #ff9f1c; } .map-fail span { max-width: 520px; font-size: 13px; opacity: 0.85; }
