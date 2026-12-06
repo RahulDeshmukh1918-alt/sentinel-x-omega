@@ -110,23 +110,23 @@ sentinel-x-omega/
 │   ├── main.py               # FastAPI app factory, error envelope, static dashboard
 │   ├── api/deps.py           # auth, roles, pagination dependencies
 │   ├── api/v1/               # health, auth, cameras(+locations), detection, incidents, alerts, dashboard, system
-│   ├── core/                 # config, enums, errors, logging, security, validators
+│   ├── core/                 # config, enums, errors, labels, logging, security, validators
 │   ├── models/               # SQLAlchemy models (one file per table)
 │   ├── schemas/              # Pydantic request/response models
-│   ├── services/             # risk, response, incident, alert, audit agents; pipeline; jobs
-│   ├── ai/                   # video_source, preprocessor, detector, postprocessor
+│   ├── services/             # risk, response, incident, alert, audit agents; pipeline; detection jobs
+│   ├── ai/                   # video_source, preprocessor, detector, accident_classifier, postprocessor
 │   └── database/connection.py
 ├── frontend/                 # index.html, css/, js/ (app, api, dashboard helpers), pages/ (one module per page)
 ├── ml/                       # training/, evaluation/, models/ (weights, git-ignored)
 ├── data/                     # sample_videos/, test_data/, uploads/ (contents git-ignored)
 ├── docs/                     # architecture/, api/, database/, testing/
-├── scripts/                  # run_demo.py, setup/{init_db,create_admin,seed_demo,generate_sample_video,generate_accident_video}.py
+├── scripts/                  # run_demo.py, setup/{init_db,create_admin,seed_demo,generate_sample_video,generate_accident_video,fetch_accident_classifier,fetch_real_clips}.py
 └── tests/                    # unit/, integration/, system/
 ```
 
 Changes from the suggested structure: `ai/video_source.py` (camera/file input),
 `services/pipeline.py` (DB-free orchestrator), `services/incident_workflow.py` (DB sink),
-`services/response_service.py` and `audit_service.py` (separate agents), `api/v1/auth.py`
+`services/response_service.py` and `audit_service.py` (separate agents), `ai/accident_classifier.py` (optional second stage), `core/labels.py`, `api/v1/auth.py`
 and `system.py`, `core/enums.py`, `core/errors.py`, `core/validators.py`, `pytest.ini`,
 `requirements-ml.txt`. `frontend/pages/` holds JavaScript page modules for the
 single-page dashboard rather than separate HTML pages.
@@ -172,7 +172,8 @@ Incident detail · Alerts (alert desk) · Cameras (camera network) · Response (
 Analytics · System Logs (audit trail) · Locations · Settings.
 
 If port 8000 is already used on your machine, start on another port, e.g.
-`uvicorn backend.app.main:app --port 8010`, and open http://localhost:8010/.
+`uvicorn backend.app.main:app --port 8010`, and open http://localhost:8010/ (the other
+`localhost:8000` URLs in this README then use port 8010 too).
 
 ## 12. API documentation
 
