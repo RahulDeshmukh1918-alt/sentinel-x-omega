@@ -37,8 +37,8 @@ def test_incident_map_page_is_standalone_leaflet_with_osm_tiles():
 
 
 def test_overview_modules_carry_labels_and_no_token_leak():
-    overview = _get(None, "/pages/overview.js") + _get(None, "/js/demo-data.js")
-    for label in ("ILLUSTRATIVE DEMO DATA", "Synthetic clip, not real footage",
+    overview = _get(None, "/pages/overview.js") + _get(None, "/js/demo-data.js") + _get(None, "/js/mapkit.js")
+    for label in ("ILLUSTRATIVE DEMO DATA", "Demo detector (synthetic clip)",
                   "Recommendation only. Nothing is sent to emergency services.", "DEMO DATA · simulated live feed"):
         assert label in overview, label
     assert "console.log" not in overview

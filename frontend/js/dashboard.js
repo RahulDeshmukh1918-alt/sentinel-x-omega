@@ -28,8 +28,8 @@ export const HAZARD_LABEL = {
   PERSON_FALL: "Person fall",
 };
 // ---------- shared hazard filter (monitoring queue, alerts, incident map) ----------
-// Hazards the demo detectors can produce. Filtering only changes what is shown; records are never altered.
-export const FILTER_HAZARDS = ["FIRE", "ROAD_ACCIDENT"];
+// Every hazard type can be filtered (the demo detectors only produce fire and road accidents). Filtering only changes what is shown.
+export const FILTER_HAZARDS = HAZARDS;
 const HAZARD_KEY = "sentinel.hazardFilter";
 /** Selected hazard ("" = all hazards). Kept in localStorage so the three views stay in step. */
 export function getHazardFilter() {
@@ -66,6 +66,9 @@ export function bindHazardFilter(root, onChange) {
 }
 const HAZARD_PATHS = {
   FIRE: '<path d="M12 2c1 3.5 5 5.5 5 10a5 5 0 01-10 0c0-2 1-3.4 2-4.4.3 1.6 1.2 2.6 2.3 2.9C10.6 8 11 5 12 2z"/>',
+  SMOKE: '<path d="M17.7 7.7a2.5 2.5 0 111.8 4.3H2M9.6 4.6A2 2 0 1111 8H2M12.6 19.4A2 2 0 1014 16H2"/>',
+  ELECTRICAL_SPARK: '<path d="M13 2L3 14h9l-1 8 10-12h-9z"/>',
+  PERSON_FALL: '<circle cx="12" cy="5" r="2"/><path d="M12 7v6M8 21l4-8 4 8M6 11l6-1 6 1"/>',
   ROAD_ACCIDENT: '<path d="M5 13l1.6-4.2A2 2 0 018.5 7.5h7a2 2 0 011.9 1.3L19 13"/><rect x="3.5" y="13" width="17" height="5" rx="1.5"/><circle cx="7.5" cy="18" r="1.6"/><circle cx="16.5" cy="18" r="1.6"/><path d="M12 2v2.5M7.5 3.5l1.2 2M16.5 3.5l-1.2 2"/>',
 };
 /** Inline SVG icon for a hazard (generic warning triangle for others). */

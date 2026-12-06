@@ -57,23 +57,22 @@ function renderLogin(message) {
 function renderShell() {
   const user = session.user;
   mount($("#app"), html`<div class="shell">
+    <header class="topnav">
+      <a class="brand-mark" href="#/overview" aria-label="SENTINEL-X OMEGA home"><span class="sigil">${icon("shield", 22)}</span>
+        <span class="brand-name">SENTINEL-X OMEGA<small>AI multi-hazard command</small></span></a>
+      <span id="status-pills" class="btn-row"></span><div class="spacer"></div>
+      <form class="searchbox" role="search" id="search-form">${icon("search", 18)}<label class="sr-only" for="global-search">Search incidents and cameras</label>
+        <input id="global-search" type="search" placeholder="Search incidents, cameras…" autocomplete="off"><kbd aria-hidden="true">Ctrl K</kbd></form>
+      <a class="icon-btn" href="#/alerts" id="bell" aria-label="Notifications: open alerts">${icon("alerts", 20)}<span class="badge-n hidden" id="bell-n">0</span></a>
+      <div class="profile"><span class="avatar" aria-hidden="true">${initials(user && user.name)}</span><span class="who"><span class="nm">${user ? user.name : ""}</span><span class="role">Role: ${user ? user.role : ""}</span></span>
+        <button type="button" class="icon-btn" id="logout" aria-label="Sign out" title="Sign out">${icon("logout", 18)}</button></div>
+    </header>
     <aside class="sidebar">
-      <div class="brand"><div class="brand-mark"><div class="sigil">${icon("shield", 22)}</div><div>
-        <div class="brand-name">SENTINEL-X<small>OMEGA</small></div></div></div></div>
       <nav class="nav" aria-label="Main">${ROUTES.map((r) => html`${r.group ? html`<div class="nav-group">${r.group}</div>` : ""}<a href="#/${r.path}" data-route="${r.path}"><span class="nav-tile">${icon(r.icon, 18)}</span><span class="label">${r.nav || r.title}</span>${r.count ? raw(`<span class="count hidden" id="count-${r.count}"></span>`) : ""}</a>`)}</nav>
-      <div class="sidebar-foot">
-        <div id="mode-box"></div>
-        <div class="user-box"><div class="avatar" aria-hidden="true">${initials(user && user.name)}</div><div class="who"><div>${user ? user.name : ""}</div><div class="role">Role: ${user ? user.role : ""}</div></div>
-          <button type="button" class="icon-btn" id="logout" aria-label="Sign out" title="Sign out">${icon("logout", 18)}</button></div>
-      </div>
+      <div class="sidebar-foot"><div id="mode-box"></div></div>
     </aside>
     <div class="main">
-      <header class="topbar"><div class="crumb"><span>Control room <span aria-hidden="true">&gt;</span> <span id="crumb-page">Overview</span></span><h1 id="page-title">—</h1></div><div class="spacer"></div>
-        <form class="searchbox" role="search" id="search-form">${icon("search", 18)}<label class="sr-only" for="global-search">Search incidents, cameras and locations</label>
-          <input id="global-search" type="search" placeholder="Search incidents…" autocomplete="off"><kbd aria-hidden="true">Ctrl K</kbd></form>
-        <span id="status-pills" class="btn-row"></span>
-        <a class="icon-btn" href="#/alerts" id="bell" aria-label="Notifications: open alerts">${icon("alerts", 20)}<span class="badge-n hidden" id="bell-n">0</span></a>
-        <div class="clock" id="clock" aria-label="Local time"></div></header>
+      <div class="pagehead"><div class="crumb"><span>Control room <span aria-hidden="true">&gt;</span> <span id="crumb-page">Overview</span></span><h1 id="page-title">—</h1></div></div>
       <main class="content" id="view"></main>
     </div></div>`);
   $("#logout").addEventListener("click", () => { session.clear(); renderLogin("Signed out."); });
