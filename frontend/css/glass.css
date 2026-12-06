@@ -523,3 +523,7 @@ html, body { overflow-x: hidden; }
 /* map layer switcher */
 .leaflet-control-layers { background: rgba(14, 18, 26, 0.92); color: var(--text); border: 1px solid var(--border-strong); border-radius: 10px; box-shadow: none; }
 .leaflet-control-layers label { font-size: 13px; }
+
+/* location labels stay legible on street, dark and satellite basemaps */
+.leaflet-tooltip.loc-label { background: rgba(8, 12, 20, 0.82); border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 6px; color: #e8f1f7; text-shadow: none; padding: 1px 6px; }
+.leaflet-tooltip-bottom.loc-label::before { display: none; }

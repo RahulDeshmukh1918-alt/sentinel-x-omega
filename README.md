@@ -176,7 +176,7 @@ sidebar groups pages into Monitor, Manage and System.
 no WebSocket/SSE) by updating panels in place, so the map is never rebuilt:
 - six cards: Active incidents, Critical incidents, Cameras online, Cameras offline, Incidents today,
   Average response time (alert to acknowledgement);
-- a live Leaflet map (Dark street / Street / Satellite switcher; OpenStreetMap and Esri imagery, no API key, choice remembered) with hazard, severity, status and camera filters, a legend, per-hazard
+- a live Leaflet map (Street default, with Dark street / Satellite switcher; OpenStreetMap and Esri imagery, no API key, choice remembered) with hazard, severity, status and camera filters, a legend, per-hazard
   markers coloured by severity, camera markers (shown even with no incident) and resolved incidents faded;
 - **Current Active Incident**: the most recent active incident with camera, confidence, time, evidence frame
   and *View on Map*, *View Details*, *Acknowledge*, *Mark Resolved* (saved with `PATCH /api/v1/incidents/{id}`),

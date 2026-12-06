@@ -13,7 +13,7 @@ export function addBaseLayers(L, map, { onOk, onErr } = {}) {
     .on("tileerror", () => onErr && onErr()).on("tileload", () => onOk && onOk());
   const layers = { "Dark street": mk(TILE_URL, TILE_ATTRIBUTION, "tiles-dark"), "Street": mk(TILE_URL, TILE_ATTRIBUTION, ""), "Satellite": mk(SAT_URL, SAT_ATTRIBUTION, "") };
   const saved = localStorage.getItem(BASE_KEY);
-  layers[layers[saved] ? saved : "Dark street"].addTo(map);
+  layers[layers[saved] ? saved : "Street"].addTo(map);
   L.control.layers(layers, null, { position: "topright", collapsed: true }).addTo(map);
   map.on("baselayerchange", (e) => localStorage.setItem(BASE_KEY, e.name));
   return layers;
