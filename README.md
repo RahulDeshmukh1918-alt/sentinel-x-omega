@@ -217,8 +217,11 @@ OpenStreetMap map and says so on the map; nothing imitates Google Maps.
 `VITE_GOOGLE_MAPS_API_KEY` is also accepted as an alias (it is read by the backend, not a Vite build). There is no Docker setup
 in this repository; the server reads `.env` (or real environment variables) once at start-up, so **restart it after editing**.
 Server log line at start-up (never the key itself): `Google Maps key: configured|NOT configured; map provider: …`.
-`MAP_PROVIDER=auto` (default) uses Google when a key is set and otherwise OpenStreetMap with a visible message;
-`MAP_PROVIDER=google` never falls back (a missing or rejected key shows an error in the map area); `MAP_PROVIDER=osm` forces OpenStreetMap.
+`MAP_PROVIDER=google` (default) never falls back: a missing or rejected key shows an error in the map area, never OpenStreetMap;
+`MAP_PROVIDER=auto` uses Google when a key is set and otherwise OpenStreetMap with a visible message; `MAP_PROVIDER=osm` forces
+OpenStreetMap. The map uses the supported loader (`importLibrary`) and `AdvancedMarkerElement`, which needs a Map ID:
+`GOOGLE_MAPS_MAP_ID` (empty = Google's development ID `DEMO_MAP_ID`; create your own in Cloud Console → Map Management for
+production). Map types: Roadmap, Satellite, Hybrid. The full-page Map page (`#/map`) still uses OpenStreetMap.
 
 If the key is wrong, restricted for another site, the API is not enabled or billing is off, the map area shows
 Google's reason and falls back to OpenStreetMap. Marker coordinates always come from the backend (cameras table).

@@ -36,5 +36,5 @@ def map_config(settings: Settings = Depends(get_app_settings)) -> dict:
     referrer in Google Cloud), so returning it here is the normal pattern; an empty key means OpenStreetMap."""
     key = settings.google_maps_api_key.strip()
     provider = "osm" if settings.map_provider == "osm" else "google" if (key or settings.map_provider == "google") else "osm"
-    return {"provider": provider, "strict": settings.map_provider == "google", "google_maps_api_key": key or None,
+    return {"provider": provider, "strict": settings.map_provider == "google", "google_maps_api_key": key or None, "map_id": settings.google_maps_map_id.strip() or "DEMO_MAP_ID",
             "default_center": {"lat": 18.5204, "lng": 73.8567, "zoom": 11}}

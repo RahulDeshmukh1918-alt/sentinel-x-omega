@@ -146,10 +146,11 @@ def test_old_database_gets_new_camera_columns(tmp_path):
     connection.get_engine().dispose()
 
 
-def test_map_config_is_osm_without_a_key_and_google_with_one(client, settings):
+def test_map_config_defaults_to_google_only_and_carries_the_key(client, settings):
     res = client.get(f"{API}/map-config")                       # public, like /health
     assert res.status_code == 200
-    assert res.json()["provider"] == "osm" and res.json()["google_maps_api_key"] is None
+    assert res.json()["provider"] == "google" and res.json()["strict"] is True and res.json()["google_maps_api_key"] is None   # no key: error, no OSM
+    assert res.json()["map_id"] == "DEMO_MAP_ID"
     assert res.json()["default_center"]["lat"] == pytest.approx(18.5204, abs=0.01)     # Pune
     from backend.app.api.deps import get_app_settings
     client.app.dependency_overrides[get_app_settings] = lambda: settings.model_copy(update={"google_maps_api_key": " browser-key "})
@@ -174,6 +175,8 @@ def test_map_provider_modes_and_vite_alias(client, settings):
     assert cfg(map_provider="google")["provider"] == "google" and cfg(map_provider="google")["strict"] is True      # no key: strict error, no OSM
     assert cfg(map_provider="google")["google_maps_api_key"] is None
     assert cfg(map_provider="osm", google_maps_api_key="k")["provider"] == "osm"
-    assert cfg(google_maps_api_key="k")["strict"] is False
+    assert cfg(map_provider="auto")["provider"] == "osm" and cfg(map_provider="auto")["strict"] is False       # auto without a key: OSM + message
+    assert cfg(map_provider="auto", google_maps_api_key="k")["provider"] == "google"
+    assert cfg(google_maps_api_key="k")["strict"] is True                                  # default: Google only, no silent fallback
     assert load_settings(env={"VITE_GOOGLE_MAPS_API_KEY": " vk "}, dotenv_path=settings.sample_video_path / "none.env").google_maps_api_key == "vk"
     assert load_settings(env={"GOOGLE_MAPS_API_KEY": "gk", "VITE_GOOGLE_MAPS_API_KEY": "vk"}, dotenv_path=settings.sample_video_path / "none.env").google_maps_api_key == "gk"

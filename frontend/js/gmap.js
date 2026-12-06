@@ -7,31 +7,24 @@ import { camCode, escapeHtml, hazardIcon, incId, label, relTime, fmtPct, SEV_RAN
 import { camState, isResolved, provenance, SEV_HEX, PUNE } from "./mapkit.js";
 
 const CAM_HEX = { monitoring: "#4cc3ff", online: "#5cf0cb", offline: "#ff5a66", unknown: "#8a96ad" };
-const DARK_STYLE = [
-  { elementType: "geometry", stylers: [{ color: "#1d2433" }] },
-  { elementType: "labels.text.fill", stylers: [{ color: "#9fb0c8" }] },
-  { elementType: "labels.text.stroke", stylers: [{ color: "#10151f" }] },
-  { featureType: "road", elementType: "geometry", stylers: [{ color: "#2f3a52" }] },
-  { featureType: "road.highway", elementType: "geometry", stylers: [{ color: "#46557a" }] },
-  { featureType: "poi", elementType: "labels.text.fill", stylers: [{ color: "#8da0bd" }] },
-  { featureType: "poi.park", elementType: "geometry", stylers: [{ color: "#1b3a33" }] },
-  { featureType: "water", elementType: "geometry", stylers: [{ color: "#0c1a2e" }] },
-];
 
 const AUTH_MSG = "Google rejected the API key (invalid key, Maps JavaScript API not enabled, billing not set up, or this site's URL is not an allowed HTTP referrer)";
 let loading = null;
 /** Load the Google Maps JS API once. Rejects with a readable Error on network failure, bad key or timeout. */
 export function loadGoogleMaps(key) {
-  if (window.google && window.google.maps && window.google.maps.Map) return Promise.resolve(window.google.maps);
+  if (window.google && window.google.maps && window.google.maps.Map && window.google.maps.marker) return Promise.resolve(window.google.maps);
   if (!loading) {
     loading = new Promise((resolve, reject) => {
       const fail = (msg) => { loading = null; reject(new Error(msg)); };
       const timer = setTimeout(() => fail("Google Maps did not load within 15 s (network blocked, or the key is not allowed for this site)"), 15000);
       // Google calls gm_authFailure after the script has loaded, so tell the page too (it falls back and explains).
       window.gm_authFailure = () => { clearTimeout(timer); window.__gmAuthFailed = true; const msg = AUTH_MSG; if (window.__sxOnGmAuthFail) window.__sxOnGmAuthFail(msg); fail(msg); };
-      window.__sxGmapsReady = () => { clearTimeout(timer); resolve(window.google.maps); };
+      window.__sxGmapsReady = async () => {
+        try { await Promise.all(["core", "maps", "marker"].map((l) => window.google.maps.importLibrary(l))); clearTimeout(timer); resolve(window.google.maps); }
+        catch (e) { clearTimeout(timer); fail(`Google Maps libraries failed to load: ${e.message}`); }
+      };
       const s = document.createElement("script");
-      s.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(key)}&callback=__sxGmapsReady&v=weekly`;
+      s.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(key)}&callback=__sxGmapsReady&loading=async&v=weekly`;
       s.async = true;
       s.onerror = () => { clearTimeout(timer); fail("could not reach maps.googleapis.com"); };
       document.head.append(s);
@@ -40,7 +33,14 @@ export function loadGoogleMaps(key) {
   return loading;
 }
 
-const svgUrl = (svg) => "data:image/svg+xml;charset=UTF-8," + encodeURIComponent(svg);
+/** Marker content for AdvancedMarkerElement. It anchors the content's bottom-centre on the coordinate, so shift the SVG:
+ *  (cx, cy) is the pixel of the SVG that should sit at the coordinate, (ox, oy) an extra offset in px. */
+const markerEl = (svg, h, cx, cy, ox = 0, oy = 0, w = 72) => {
+  const d = document.createElement("div");
+  d.className = "gm-marker"; d.innerHTML = svg;
+  d.style.cssText = `width:${w}px;height:${h}px;transform:translate(${ox + (w / 2 - cx)}px,${oy + (h - cy)}px);cursor:pointer`;
+  return d;
+};
 const glyph = (hazard, x, y, size) => {                      // the dashboard's hazard icon paths, white, placed inside our own SVG
   const inner = hazardIcon(hazard, 24).replace(/^.*?aria-hidden="true">/, "").replace(/<\/svg>$/, "");
   const k = size / 24;
@@ -70,8 +70,8 @@ export function incidentIconSvg(inc, selected) {
 
 export class GoogleLiveMap {
   /** onSelect(incidentId), onCamera(cameraId), onAction(kind, id) with kind "viewcam" | "ack" | "resolve". */
-  constructor(el, { apiKey, onSelect = () => {}, onCamera = () => {}, onAction = () => {}, canAct = false } = {}) {
-    Object.assign(this, { el, apiKey, onSelect, onCamera, onAction, canAct });
+  constructor(el, { apiKey, mapId = "", onSelect = () => {}, onCamera = () => {}, onAction = () => {}, canAct = false } = {}) {
+    Object.assign(this, { el, apiKey, mapId, onSelect, onCamera, onAction, canAct });
     this.map = null; this.fitted = false; this.last = null; this.sel = null; this.markers = new Map();
     this.show = { cams: true, incs: true }; this.camFilter = "ALL"; this.openKey = null;
   }
@@ -80,7 +80,8 @@ export class GoogleLiveMap {
     const g = await loadGoogleMaps(this.apiKey);
     this.g = g;
     this.map = new g.Map(this.el, {
-      center: { lat: PUNE.center[0], lng: PUNE.center[1] }, zoom: PUNE.zoom, mapTypeId: "roadmap", styles: DARK_STYLE,
+      mapId: this.mapId || "DEMO_MAP_ID", colorScheme: g.ColorScheme ? g.ColorScheme.DARK : undefined,
+      center: { lat: PUNE.center[0], lng: PUNE.center[1] }, zoom: PUNE.zoom, mapTypeId: "roadmap",
       mapTypeControl: false, streetViewControl: true, fullscreenControl: false, zoomControl: true, clickableIcons: false, gestureHandling: "greedy",
     });
     this.info = new g.InfoWindow({ maxWidth: 320 });
@@ -92,7 +93,7 @@ export class GoogleLiveMap {
   buildToolbar() {
     const bar = document.createElement("div");
     bar.className = "gm-toolbar"; bar.setAttribute("role", "toolbar"); bar.setAttribute("aria-label", "Map tools");
-    bar.innerHTML = `<button type="button" data-t="roadmap" class="on" title="Roadmap view">Roadmap</button><button type="button" data-t="satellite" title="Satellite view">Satellite</button><span class="sep"></span>
+    bar.innerHTML = `<button type="button" data-t="roadmap" class="on" title="Roadmap view">Roadmap</button><button type="button" data-t="satellite" title="Satellite view">Satellite</button><button type="button" data-t="hybrid" title="Hybrid: satellite with street names">Hybrid</button><span class="sep"></span>
       <button type="button" data-t="fit" title="Fit all cameras">Fit cameras</button><button type="button" data-t="active" title="Zoom to active incidents">Active incidents</button>
       <button type="button" data-t="pune" title="Reset to Pune">Pune</button><button type="button" data-t="sel" title="Focus selected camera or incident">Focus selected</button><span class="sep"></span>
       <button type="button" data-t="cams" class="on" aria-pressed="true" title="Show/hide camera markers">Cameras</button><button type="button" data-t="incs" class="on" aria-pressed="true" title="Show/hide incident markers">Incidents</button>
@@ -101,9 +102,9 @@ export class GoogleLiveMap {
     bar.addEventListener("click", (e) => {
       const b = e.target.closest("button[data-t]"); if (!b) return;
       const t = b.dataset.t;
-      if (t === "roadmap" || t === "satellite") {
-        this.map.setMapTypeId(t); this.map.setOptions({ styles: t === "roadmap" ? DARK_STYLE : null });
-        bar.querySelectorAll('[data-t="roadmap"],[data-t="satellite"]').forEach((x) => x.classList.toggle("on", x === b));
+      if (t === "roadmap" || t === "satellite" || t === "hybrid") {
+        this.map.setMapTypeId(t);
+        bar.querySelectorAll('[data-t="roadmap"],[data-t="satellite"],[data-t="hybrid"]').forEach((x) => x.classList.toggle("on", x === b));
       } else if (t === "fit") this.fitCameras();
       else if (t === "active") this.fitActive();
       else if (t === "pune") this.resetView();
@@ -151,7 +152,7 @@ export class GoogleLiveMap {
         const hl = highlightCam === c.id;
         const sig = [state, act.length, act[0] && act[0].severity, hl, c.scenario, c.latitude, c.longitude].join("|");
         want.set(`cam${c.id}`, { sig, kind: "cam", id: c.id, pos: at, title: `${camCode(c.id)} ${c.name} · ${text} (demo camera)`, z: 50,
-          icon: { url: svgUrl(cameraIconSvg(c, state, act.length, SEV_HEX[act[0] && act[0].severity] || "#8a96ad", hl)), scaledSize: new g.Size(72, 62), anchor: new g.Point(36, 24) } });
+          el: () => markerEl(cameraIconSvg(c, state, act.length, SEV_HEX[act[0] && act[0].severity] || "#8a96ad", hl), 62, 36, 24) });
       }
     }
     if (this.show.incs) {
@@ -164,19 +165,19 @@ export class GoogleLiveMap {
         const sel = selectedId === i.id;
         const sig = [i.severity, i.status, i.incident_type, sel, k].join("|");
         want.set(`inc${i.id}`, { sig, kind: "inc", id: i.id, pos: at, title: `${incId(i.id)} ${label(i.incident_type)} ${label(i.severity)}${isResolved(i) ? " (resolved)" : ""}`, z: 100 + (isResolved(i) ? 0 : 50) + (SEV_RANK[i.severity] || 0) * 10 + (sel ? 500 : 0),
-          icon: { url: svgUrl(incidentIconSvg(i, sel)), scaledSize: new g.Size(72, 58), anchor: new g.Point(36 - dx, 22 + dy) } });
+          el: () => markerEl(incidentIconSvg(i, sel), 58, 36, 22, dx, -dy) });
       }
     }
-    for (const [key, m] of [...this.markers]) if (!want.has(key)) { m.marker.setMap(null); g.event.clearInstanceListeners(m.marker); this.markers.delete(key); }
+    for (const [key, m] of [...this.markers]) if (!want.has(key)) { m.marker.map = null; this.markers.delete(key); }
     for (const [key, w] of want) {
       const cur = this.markers.get(key);
       if (cur) {
-        if (cur.sig !== w.sig) { cur.marker.setIcon(w.icon); cur.marker.setZIndex(w.z); cur.sig = w.sig; }
-        cur.marker.setPosition(w.pos); cur.marker.setTitle(w.title);
+        if (cur.sig !== w.sig) { cur.marker.content = w.el(); cur.marker.zIndex = w.z; cur.sig = w.sig; }
+        cur.marker.position = w.pos; cur.marker.title = w.title;
         continue;
       }
-      const marker = new g.Marker({ map: this.map, position: w.pos, icon: w.icon, title: w.title, zIndex: w.z, optimized: false });
-      marker.addListener("click", () => { if (w.kind === "inc") { this.onSelect(w.id); this.openIncident(w.id); } else { this.onCamera(w.id); this.openCamera(w.id); } });
+      const marker = new g.marker.AdvancedMarkerElement({ map: this.map, position: w.pos, content: w.el(), title: w.title, zIndex: w.z, gmpClickable: true });
+      marker.addListener("gmp-click", () => { if (w.kind === "inc") { this.onSelect(w.id); this.openIncident(w.id); } else { this.onCamera(w.id); this.openCamera(w.id); } });
       this.markers.set(key, { marker, sig: w.sig, kind: w.kind, id: w.id });
     }
     this.refreshInfo();
@@ -274,7 +275,7 @@ export class GoogleLiveMap {
   invalidate() { if (this.map) this.g.event.trigger(this.map, "resize"); }
   destroy() {
     if (!this.map) return;
-    for (const m of this.markers.values()) { m.marker.setMap(null); this.g.event.clearInstanceListeners(m.marker); }
+    for (const m of this.markers.values()) m.marker.map = null;
     this.markers.clear(); this.info.close(); this.g.event.clearInstanceListeners(this.map);
     if (this.bar) this.bar.remove();
     this.map = null; this.el.innerHTML = "";

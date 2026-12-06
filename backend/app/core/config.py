@@ -85,10 +85,13 @@ class Settings(BaseModel):
     # Google Maps JavaScript API browser key (optional). Restrict it by HTTP referrer in Google Cloud; it is sent to the
     # browser by GET /api/v1/map-config, so never put a server-side/unrestricted key here. Empty = OpenStreetMap map.
     google_maps_api_key: str = ""
-    # auto: Google when a key is set, otherwise OpenStreetMap with a visible "not configured" message.
-    # google: Google only - a missing/rejected key shows an error in the map area and never falls back to OpenStreetMap.
+    # google (default): Google only - a missing/rejected key shows an error in the map area and never falls back to OpenStreetMap.
+    # auto: Google when a key is set, otherwise OpenStreetMap with a visible "not configured" message (also on Google failure).
     # osm: always OpenStreetMap.
-    map_provider: Literal["auto", "google", "osm"] = "auto"
+    map_provider: Literal["auto", "google", "osm"] = "google"
+    # Google "Map ID" (Cloud Console > Map Management); required by the supported AdvancedMarkerElement. Empty = Google's
+    # development ID "DEMO_MAP_ID" (fine locally; create your own for production and optionally attach a dark map style).
+    google_maps_map_id: str = ""
     auto_create_tables: bool = True
 
     # --- database --------------------------------------------------------

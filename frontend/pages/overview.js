@@ -160,11 +160,11 @@ export async function render(root, ctx = {}) {
     try { cfg = await api.mapConfig(); } catch { /* backend unreachable: the dashboard shows that elsewhere; use OSM */ }
     const mapError = (msg) => { const h = $("#dmap", root); if (h) { h.innerHTML = `<div class="map-fail" role="alert"><b>Google Maps is unavailable</b><span>${escapeHtml(msg)}</span></div>`; } note(""); };
     const failed = (msg) => (cfg.strict ? mapError(msg) : startOsm(`Google Maps could not be used: ${msg}. Showing OpenStreetMap instead.`));
-    if (cfg.provider === "google" && !cfg.google_maps_api_key) { mapError("MAP_PROVIDER=google but GOOGLE_MAPS_API_KEY is not set in the server's .env (see README “Google Maps setup”)."); return; }
+    if (cfg.provider === "google" && !cfg.google_maps_api_key) { mapError("A Google Maps API key is required. Add GOOGLE_MAPS_API_KEY=<your key> to the server's .env and restart it (README → “Google Maps setup”). Set MAP_PROVIDER=osm to use OpenStreetMap instead."); return; }
     if (cfg.provider === "google" && cfg.google_maps_api_key) {
       window.__sxOnGmAuthFail = (msg) => { Promise.resolve(failed(msg)).catch(() => {}); };
       try {
-        const g = new GoogleLiveMap($("#dmap", root), { apiKey: cfg.google_maps_api_key, ...handlers, canAct: canOperate,
+        const g = new GoogleLiveMap($("#dmap", root), { apiKey: cfg.google_maps_api_key, mapId: cfg.map_id, ...handlers, canAct: canOperate,
           onAction: (kind, id) => { if (kind === "viewcam") selectCamera(id, true); else act(kind, id); } });
         await g.init();
         lm.impl = g; lm.kind = "google"; mapReady = true; $("#dmap", root).__gmap = g.map; drawMap(); return;
