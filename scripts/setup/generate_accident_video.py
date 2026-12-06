@@ -54,7 +54,7 @@ def generate(out_path: Path, seconds: float = 12.0, fps: int = 25, size=(640, 36
              near_miss_at: float | None = 1.2, seed: int = 11) -> Path:
     out_path.parent.mkdir(parents=True, exist_ok=True)
     w, h = size
-    fourcc = cv2.VideoWriter_fourcc(*("mp4v" if out_path.suffix.lower() == ".mp4" else "MJPG"))
+    fourcc = cv2.VideoWriter_fourcc(*{".mp4": "mp4v", ".webm": "VP80"}.get(out_path.suffix.lower(), "MJPG"))
     writer = cv2.VideoWriter(str(out_path), fourcc, fps, (w, h))
     if not writer.isOpened():
         raise RuntimeError(f"OpenCV could not open a video writer for {out_path}")

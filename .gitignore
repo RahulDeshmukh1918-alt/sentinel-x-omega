@@ -43,6 +43,7 @@ data/test_data/*
 *.mov
 *.mkv
 *.webm
+*.webm
 
 # Model weights, datasets and training runs
 ml/models/*

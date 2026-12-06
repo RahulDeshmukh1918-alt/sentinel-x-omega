@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from backend.app.core.enums import CameraStatus, SourceType
@@ -25,6 +25,11 @@ class Camera(TimestampMixin, Base):
     )
     last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_error: Mapped[str | None] = mapped_column(String(255))
+    # Demo cameras (seeded by services/demo_service.py): a short display code such as "CAM-001", the hazard the
+    # prerecorded clip is meant to show, and a flag so Reset Demo only ever touches seeded records.
+    code: Mapped[str | None] = mapped_column(String(20), unique=True)
+    scenario: Mapped[str | None] = mapped_column(String(32))
+    is_demo: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="0")
 
     location = relationship("Location", back_populates="cameras")
     incidents = relationship("Incident", back_populates="camera")

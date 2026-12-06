@@ -204,6 +204,109 @@ class DemoFireColorDetector(BaseDetector):
 
 
 # ----------------------------------------------------------------------
+class DemoSmokeDetector(BaseDetector):
+    """DEMO ONLY. Motion + colour heuristic for smoke: a large, *moving* (MOG2 foreground), low-saturation,
+    mid-brightness, low-texture grey region. It has no notion of what smoke is: fog, steam, dust, a grey vehicle
+    or a lighting change can trigger it, and thin or dark smoke is missed. Stateful: one instance per stream."""
+
+    name = "demo-smoke-motion-heuristic"
+    is_demo = True
+    RAW_LABEL = "demo:smoke_like_grey_motion"
+
+    def __init__(self, min_area_ratio: float = 0.03, sat_max: int = 70, val_range: tuple[int, int] = (70, 235),
+                 max_edge_density: float = 0.06):
+        self.min_area_ratio, self.sat_max, self.val_range, self.max_edge_density = min_area_ratio, sat_max, val_range, max_edge_density
+        self._bg = cv2.createBackgroundSubtractorMOG2(history=60, varThreshold=22, detectShadows=False)
+        self._kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9))
+
+    @property
+    def supported_hazards(self) -> set[HazardType]:
+        return {HazardType.SMOKE}
+
+    def for_stream(self, *, confirm_collisions: bool = True) -> "DemoSmokeDetector":
+        return DemoSmokeDetector(self.min_area_ratio, self.sat_max, self.val_range, self.max_edge_density)
+
+    def detect(self, image: np.ndarray) -> list[Detection]:
+        small = cv2.resize(image, (320, int(320 * image.shape[0] / image.shape[1])))
+        fg = self._bg.apply(small)
+        hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
+        grey = (hsv[..., 1] <= self.sat_max) & (hsv[..., 2] >= self.val_range[0]) & (hsv[..., 2] <= self.val_range[1])
+        mask = ((fg > 0) & grey).astype(np.uint8) * 255
+        mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, self._kernel)
+        mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, self._kernel)
+        contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        edges = cv2.Canny(cv2.cvtColor(small, cv2.COLOR_BGR2GRAY), 60, 140)
+        total = float(small.shape[0] * small.shape[1])
+        scale = image.shape[1] / small.shape[1]
+        out: list[Detection] = []
+        for c in contours:
+            ratio = cv2.contourArea(c) / total
+            if ratio < self.min_area_ratio:
+                continue
+            x, y, w, h = cv2.boundingRect(c)
+            edge_density = float((edges[y:y + h, x:x + w] > 0).mean())
+            if edge_density > self.max_edge_density:
+                continue    # sharp edges: a solid object, not a soft plume
+            score = 0.40 + 0.35 * min(1.0, ratio / 0.15) + 0.20 * (1.0 - edge_density / self.max_edge_density)
+            out.append(Detection(HazardType.SMOKE, round(min(score, 0.95), 3),
+                                 (x * scale, y * scale, (x + w) * scale, (y + h) * scale), self.RAW_LABEL, is_demo=True))
+        return out
+
+
+class DemoSparkDetector(BaseDetector):
+    """DEMO ONLY. Flash heuristic for an electrical spark / arc: a small, near-white core surrounded by orange-yellow
+    that is flickering (strong change from the previous sampled frame at that spot); steady lamps are ignored. Welding, camera flashes, headlights,
+    sun glints and lens flare look the same to it. Stateful (previous frame): one instance per stream."""
+
+    name = "demo-spark-flash-heuristic"
+    is_demo = True
+    RAW_LABEL = "demo:spark_like_flash"
+
+    def __init__(self, min_area_ratio: float = 0.0004, max_area_ratio: float = 0.03, rise: int = 70):
+        self.min_area_ratio, self.max_area_ratio, self.rise = min_area_ratio, max_area_ratio, rise
+        self._prev: np.ndarray | None = None
+        self._kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
+
+    @property
+    def supported_hazards(self) -> set[HazardType]:
+        return {HazardType.ELECTRICAL_SPARK}
+
+    def for_stream(self, *, confirm_collisions: bool = True) -> "DemoSparkDetector":
+        return DemoSparkDetector(self.min_area_ratio, self.max_area_ratio, self.rise)
+
+    def detect(self, image: np.ndarray) -> list[Detection]:
+        small = cv2.resize(image, (320, int(320 * image.shape[0] / image.shape[1])))
+        gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
+        prev, self._prev = self._prev, gray
+        if prev is None:
+            return []
+        hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
+        core = (hsv[..., 2] >= 235) & (hsv[..., 1] <= 110)                       # white-hot core
+        changed = cv2.dilate((np.abs(gray.astype(np.int16) - prev.astype(np.int16)) >= self.rise).astype(np.uint8),
+                             self._kernel, iterations=2) > 0                               # flickered since last sample
+        mask = cv2.dilate((core & changed).astype(np.uint8) * 255, self._kernel, iterations=2)
+        contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        total = float(small.shape[0] * small.shape[1])
+        scale = image.shape[1] / small.shape[1]
+        out: list[Detection] = []
+        for c in contours:
+            ratio = cv2.contourArea(c) / total
+            if not (self.min_area_ratio <= ratio <= self.max_area_ratio):
+                continue
+            x, y, w, h = cv2.boundingRect(c)
+            pad = max(w, h) // 2 + 2
+            x0, y0, x1, y1 = max(0, x - pad), max(0, y - pad), min(small.shape[1], x + w + pad), min(small.shape[0], y + h + pad)
+            ring = hsv[y0:y1, x0:x1]
+            warm = float(((ring[..., 0] <= 35) & (ring[..., 1] >= 90) & (ring[..., 2] >= 150)).mean())
+            if warm < 0.04:
+                continue     # white flash without a warm halo: not spark-like
+            score = 0.45 + 0.30 * min(1.0, warm / 0.25) + 0.20 * min(1.0, ratio / 0.004)
+            out.append(Detection(HazardType.ELECTRICAL_SPARK, round(min(score, 0.95), 3),
+                                 (x0 * scale, y0 * scale, x1 * scale, y1 * scale), self.RAW_LABEL, is_demo=True))
+        return out
+
+
+# ----------------------------------------------------------------------
 def _box(x: int, y: int, w: int, h: int) -> tuple[float, float, float, float]:
     return (float(x), float(y), float(x + w), float(y + h))
 
@@ -361,7 +464,8 @@ class DemoCollisionHeuristic:
 
 
 class DemoHazardDetector(BaseDetector):
-    """DEMO ONLY. Fire colour heuristic + collision motion heuristic. One instance per stream (``for_stream``).
+    """DEMO ONLY. Fire colour, collision motion, smoke motion/colour and spark-flash heuristics. One instance per
+    stream (``for_stream``).
 
     With ``classifier`` set, a collision candidate is reported only if the team's accident classifier
     scores its crop at or above its threshold; the reported confidence is then that score."""
@@ -377,12 +481,14 @@ class DemoHazardDetector(BaseDetector):
         self.fire = fire or DemoFireColorDetector()
         self.classifier = classifier
         self.collision = DemoCollisionHeuristic()
+        self.smoke = DemoSmokeDetector()
+        self.spark = DemoSparkDetector()
         self._frame = 0
         self._scored: list[tuple[tuple[float, float, float, float], float, int]] = []  # box, score, frame
 
     @property
     def supported_hazards(self) -> set[HazardType]:
-        return {HazardType.FIRE, HazardType.ROAD_ACCIDENT}
+        return {HazardType.FIRE, HazardType.ROAD_ACCIDENT, HazardType.SMOKE, HazardType.ELECTRICAL_SPARK}
 
     def for_stream(self, *, confirm_collisions: bool = True) -> "DemoHazardDetector":
         # the fire heuristic and the classifier are stateless (classifier is thread-safe) and shared
@@ -397,7 +503,7 @@ class DemoHazardDetector(BaseDetector):
         collisions = self.collision.detect(image)
         if self.classifier is not None and collisions:
             collisions = self._confirm(image, collisions)
-        return self.fire.detect(image) + collisions
+        return self.fire.detect(image) + collisions + self.smoke.detect(image) + self.spark.detect(image)
 
     def _confirm(self, image: np.ndarray, candidates: list[Detection]) -> list[Detection]:
         area = lambda d: (d.bbox[2] - d.bbox[0]) * (d.bbox[3] - d.bbox[1])  # noqa: E731
@@ -447,7 +553,7 @@ def build_detector(mode: str, weights_path: Path, class_map: dict[str, str], dev
                if accident_classifier is not None else "")
     return demo, DetectorInfo(
         ModelStatus.DEMO_MODE, mode, demo.name, True, sorted(h.value for h in demo.supported_hazards),
-        "DEMONSTRATION MODE: colour heuristic for fire-like regions and motion heuristic for vehicle "
-        f"collisions; not a validated hazard detector.{confirm} Reason: {reason}",
+        "DEMONSTRATION MODE: colour heuristic for fire-like regions, motion heuristic for vehicle collisions, "
+        f"grey-motion heuristic for smoke and flash heuristic for electrical sparks; not validated hazard detectors.{confirm} Reason: {reason}",
         accident_classifier=classifier_status,
     )

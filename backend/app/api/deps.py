@@ -47,6 +47,19 @@ def get_current_user(
     return user
 
 
+def get_media_user(
+    request: Request,
+    access_token: str | None = Query(None, description="bearer token for <video>/<img> tags, which cannot send headers"),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_app_settings),
+) -> User:
+    """Like ``get_current_user`` but also accepts ``?access_token=`` so a ``<video src>`` can be authenticated.
+    Use only on read-only media endpoints; the token is the same short-lived bearer token."""
+    header = request.headers.get("authorization", "")
+    token = header[7:] if header.lower().startswith("bearer ") else access_token
+    return get_current_user(token=token, db=db, settings=settings)
+
+
 _ROLE_LEVEL = {UserRole.VIEWER: 1, UserRole.OPERATOR: 2, UserRole.ADMIN: 3}
 
 

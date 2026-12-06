@@ -116,8 +116,11 @@ class IncidentOut(BaseModel):
     is_demo: bool
     camera_id: int | None
     camera_name: str | None
+    camera_code: str | None = None      # e.g. CAM-001 for the seeded demo cameras
     location_id: int | None
     location_name: str | None
+    latitude: float | None = None       # the incident's location (the camera's placement for camera incidents)
+    longitude: float | None = None
     source_label: str | None
     description: str | None
     detection_timestamp: UTCDateTime
@@ -149,7 +152,10 @@ class IncidentOut(BaseModel):
             id=inc.id, incident_type=inc.incident_type, severity=inc.severity, risk_score=inc.risk_score,
             status=inc.status, source=inc.source, is_demo=inc.source == IncidentSource.DEMO_HEURISTIC,
             camera_id=inc.camera_id, camera_name=inc.camera.name if inc.camera else None,
+            camera_code=inc.camera.code if inc.camera else None,
             location_id=inc.location_id, location_name=inc.location.name if inc.location else None,
+            latitude=inc.location.latitude if inc.location else None,
+            longitude=inc.location.longitude if inc.location else None,
             source_label=inc.source_label, description=inc.description,
             detection_timestamp=inc.detection_timestamp, last_detection_at=inc.last_detection_at,
             peak_confidence=inc.peak_confidence, frames_observed=inc.frames_observed,

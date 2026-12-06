@@ -194,9 +194,9 @@ def test_upload_accident_clip_placed_at_chosen_location(client, auth_headers, ac
 
 def test_upload_rejects_unsupported_hazard_and_unknown_location(client, auth_headers, accident_clip):
     op = auth_headers["OPERATOR"]
-    res = _upload(client, op, accident_clip, hazard_type="SMOKE")
+    res = _upload(client, op, accident_clip, hazard_type="PERSON_FALL")
     assert res.status_code == 422 and res.json()["error"]["code"] == "HAZARD_NOT_SUPPORTED"
-    assert set(res.json()["error"]["details"]["supported_hazards"]) == {"FIRE", "ROAD_ACCIDENT"}
+    assert set(res.json()["error"]["details"]["supported_hazards"]) == {"FIRE", "ROAD_ACCIDENT", "SMOKE", "ELECTRICAL_SPARK"}
     res = _upload(client, op, accident_clip, location_id=99999)
     assert res.status_code == 404
     bad = client.get(f"{API}/alerts", headers=op, params={"hazard_type": "VOLCANO"})

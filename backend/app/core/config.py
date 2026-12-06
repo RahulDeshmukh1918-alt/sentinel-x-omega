@@ -82,6 +82,16 @@ class Settings(BaseModel):
     log_level: str = "INFO"
     cors_origins: list[str] = Field(default_factory=lambda: ["http://localhost:8000", "http://127.0.0.1:8000"])
     serve_frontend: bool = True
+    # Google Maps JavaScript API browser key (optional). Restrict it by HTTP referrer in Google Cloud; it is sent to the
+    # browser by GET /api/v1/map-config, so never put a server-side/unrestricted key here. Empty = OpenStreetMap map.
+    google_maps_api_key: str = ""
+    # google (default): Google only - a missing/rejected key shows an error in the map area and never falls back to OpenStreetMap.
+    # auto: Google when a key is set, otherwise OpenStreetMap with a visible "not configured" message (also on Google failure).
+    # osm: always OpenStreetMap.
+    map_provider: Literal["auto", "google", "osm"] = "google"
+    # Google "Map ID" (Cloud Console > Map Management); required by the supported AdvancedMarkerElement. Empty = Google's
+    # development ID "DEMO_MAP_ID" (fine locally; create your own for production and optionally attach a dark map style).
+    google_maps_map_id: str = ""
     auto_create_tables: bool = True
 
     # --- database --------------------------------------------------------
@@ -104,7 +114,7 @@ class Settings(BaseModel):
     # (comma-separated). The computer-generated sample crash is rejected by the classifier, which was
     # trained on real CCTV, so it is skipped by default; real footage is always confirmed.
     accident_classifier_skip_cameras: str = ""
-    accident_classifier_skip_sources: str = "synthetic_accident_demo.mp4"
+    accident_classifier_skip_sources: str = "synthetic_accident_demo.mp4,synthetic_accident_demo.webm"
     # Hazards a camera checks when started without an explicit choice: "Camera name=HAZARD,HAZARD; Other=..."
     # Highway Junction plays real road footage on which the demo fire-colour heuristic raises false fires.
     camera_hazards: str = "Highway Junction=ROAD_ACCIDENT"
@@ -145,7 +155,7 @@ class Settings(BaseModel):
     upload_dir: str = "data/uploads"
     sample_video_dir: str = "data/sample_videos"
     keep_uploaded_videos: bool = False  # uploaded footage is deleted after analysis by default
-    max_concurrent_jobs: int = Field(default=2, ge=1, le=16)
+    max_concurrent_jobs: int = Field(default=8, ge=1, le=16)   # the 7-camera demo runs all cameras at once
     snapshot_every_n_processed: int = Field(default=3, ge=1)
     # Pace FILE sources at their recorded frame rate so a dashboard demo plays like a live feed.
     # Off by default (tests and the CLI analyse files as fast as possible).
@@ -334,7 +344,10 @@ def load_settings(env: dict[str, str] | None = None, dotenv_path: Path | None = 
         key = name.upper()
         if key in source:
             data[name] = _coerce(name, source[key])
+    if not data.get("google_maps_api_key") and source.get("VITE_GOOGLE_MAPS_API_KEY", "").strip():
+        data["google_maps_api_key"] = source["VITE_GOOGLE_MAPS_API_KEY"].strip()      # accepted alias (this app has no Vite build)
     settings = Settings.model_validate(data)
+    logger.info("Google Maps key: %s; map provider: %s", "configured" if settings.google_maps_api_key.strip() else "NOT configured", settings.map_provider)
     if settings.jwt_secret_key == DEFAULT_JWT_SECRET:
         logger.warning("JWT_SECRET_KEY is using the placeholder value; set it in .env")
     return settings
