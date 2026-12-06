@@ -402,7 +402,7 @@ body { background: radial-gradient(1200px 600px at 20% -10%, #10151d, transparen
 
 /* ---------- top navigation ---------- */
 .shell { grid-template-columns: calc(var(--sidebar-w) + 12px) minmax(0, 1fr); grid-template-rows: auto 1fr; }
-.topnav { grid-column: 1 / -1; position: sticky; top: 0; z-index: 30; display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin: 12px 12px 0; padding: 8px 16px; min-height: 64px; }
+.topnav { grid-column: 1 / -1; position: sticky; top: 0; z-index: 1200; display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin: 12px 12px 0; padding: 8px 16px; min-height: 64px; }
 .topnav .brand-mark { text-decoration: none; color: var(--text); }
 .topnav .brand-name { font-size: 15px; line-height: 1.15; }
 .topnav .brand-name small { display: block; font: 500 11px var(--font); letter-spacing: 0.04em; color: var(--muted); margin: 2px 0 0; }
@@ -519,3 +519,7 @@ body { background: radial-gradient(1200px 600px at 20% -10%, #10151d, transparen
 .rt th { position: relative; }
 .orbs { position: fixed; inset: 0; overflow: hidden; pointer-events: none; }
 html, body { overflow-x: hidden; }
+
+/* map layer switcher */
+.leaflet-control-layers { background: rgba(14, 18, 26, 0.92); color: var(--text); border: 1px solid var(--border-strong); border-radius: 10px; box-shadow: none; }
+.leaflet-control-layers label { font-size: 13px; }

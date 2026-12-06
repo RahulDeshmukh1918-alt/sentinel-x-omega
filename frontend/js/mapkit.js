@@ -4,6 +4,20 @@
 import { camCode, escapeHtml, hazardIcon, incId, label, relTime, fmtPct, SEV_RANK, ACTIVE } from "./dashboard.js";
 
 const TILE_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
+const SAT_URL = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
+const SAT_ATTRIBUTION = "Imagery &copy; Esri, Maxar, Earthstar Geographics";
+const BASE_KEY = "sx_basemap";
+/** Adds Dark street / Street / Satellite base layers and a switcher; the choice is remembered. Returns the layers. */
+export function addBaseLayers(L, map, { onOk, onErr } = {}) {
+  const mk = (url, attribution, className) => L.tileLayer(url, { maxZoom: 19, attribution, className })
+    .on("tileerror", () => onErr && onErr()).on("tileload", () => onOk && onOk());
+  const layers = { "Dark street": mk(TILE_URL, TILE_ATTRIBUTION, "tiles-dark"), "Street": mk(TILE_URL, TILE_ATTRIBUTION, ""), "Satellite": mk(SAT_URL, SAT_ATTRIBUTION, "") };
+  const saved = localStorage.getItem(BASE_KEY);
+  layers[layers[saved] ? saved : "Dark street"].addTo(map);
+  L.control.layers(layers, null, { position: "topright", collapsed: true }).addTo(map);
+  map.on("baselayerchange", (e) => localStorage.setItem(BASE_KEY, e.name));
+  return layers;
+}
 const TILE_ATTRIBUTION = '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> contributors';
 const PIN = 30, CAM = 24, SPREAD = 34;
 export const SEV_HEX = { CRITICAL: "#ff5a66", HIGH: "#ff9f1c", MEDIUM: "#f2d230", LOW: "#5cf0cb" };
@@ -55,9 +69,7 @@ export class LiveMap {
   async init() {
     const L = await loadLeaflet();
     this.map = L.map(this.el, { zoomControl: true, attributionControl: true, worldCopyJump: true }).setView([18.52, 73.86], 11);
-    L.tileLayer(TILE_URL, { maxZoom: 19, attribution: TILE_ATTRIBUTION, className: "tiles-dark" })
-      .on("tileerror", () => { this.tileErr = (this.tileErr || 0) + 1; if (this.onTiles) this.onTiles(false); })
-      .on("tileload", () => { if (this.onTiles) this.onTiles(true); }).addTo(this.map);
+    addBaseLayers(L, this.map, { onOk: () => this.onTiles && this.onTiles(true), onErr: () => { this.tileErr = (this.tileErr || 0) + 1; if (this.onTiles) this.onTiles(false); } });
     this.camLayer = L.layerGroup().addTo(this.map);
     this.locLayer = L.layerGroup().addTo(this.map);
     this.incLayer = L.layerGroup().addTo(this.map);

@@ -6,6 +6,7 @@
 //                 coloured by the worst severity seen there (all statuses, so resolved ones count too).
 // Clicking a pin, camera or hotspot shows it in the side panel without leaving the map. Everything comes
 // from the API and refreshes every 5 s. Street tiles need internet; markers are placed by stored coordinates.
+import { addBaseLayers } from "../js/mapkit.js";
 import { api, session } from "../js/api.js";
 import {
   $, ACTIVE, FILTER_HAZARDS, bindHazardFilter, bySeverityThenTime, camCode, errorToast, escapeHtml, fmtPct, fmtTime,
@@ -13,8 +14,6 @@ import {
   severityBadge, sourceName, statusBadge, toast,
 } from "../js/dashboard.js";
 
-const TILE_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
-const TILE_ATTRIBUTION = '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> contributors';
 const PIN = 30;      // incident marker size (px)
 const CAM = 24;      // camera marker size (px)
 const SPREAD = 32;   // distance of incidents / cameras from their location point (px)
@@ -113,10 +112,7 @@ export async function render(root, { param }) {
     const L = await loadLeaflet();
     st.map = L.map($("#leaflet-map", root), { zoomControl: true, attributionControl: true, worldCopyJump: true })
       .setView([18.5, 73.85], 12);
-    L.tileLayer(TILE_URL, { maxZoom: 19, attribution: TILE_ATTRIBUTION, className: "tiles-dark" })
-      .on("tileerror", () => { st.tileErrors += 1; showTileNote(); })
-      .on("tileload", () => { st.tileOk += 1; showTileNote(); })
-      .addTo(st.map);
+    addBaseLayers(L, st.map, { onOk: () => { st.tileOk += 1; showTileNote(); }, onErr: () => { st.tileErrors += 1; showTileNote(); } });
     st.locLayer = L.layerGroup().addTo(st.map);
     st.incLayer = L.layerGroup().addTo(st.map);
     st.camLayer = L.layerGroup();
