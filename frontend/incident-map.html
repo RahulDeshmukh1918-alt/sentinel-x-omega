@@ -1,0 +1,550 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Incident tracking map · SENTINEL-X OMEGA</title>
+<meta name="description" content="Incident tracking map with camera locations, filters, tracking log and acknowledgment (demo prototype).">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2338bdf8'/%3E%3Cpath d='M16 6l8 3v6c0 5-3.4 8-8 9-4.6-1-8-4-8-9V9z' fill='none' stroke='%2304111d' stroke-width='2.4' stroke-linejoin='round'/%3E%3C/svg%3E">
+<!-- Leaflet 1.9.4 is vendored next to this page (works offline except for the map tiles). -->
+<link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+<style>
+:root {
+  --bg: #050911; --text: #eaf0fa; --text-dim: #b6c3d9; --muted: #98a8c2;
+  --critical: #ff5a66; --high: #ff9f1c; --medium: #f2d230; --low: #5cf0cb; --ok: #4ade9b; --demo: #f6c445;
+  --grad: linear-gradient(135deg, #38bdf8, #6c8cff);
+  --glass: rgba(16, 26, 46, 0.72);
+  --font: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+  --head: "Space Grotesk", "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 14px/1.45 var(--font); -webkit-font-smoothing: antialiased; }
+button, input { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid #8bd8ff; outline-offset: 2px; }
+.sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* background orbs show through the glass panels, behind the map's edges */
+.orbs { position: fixed; inset: 0; overflow: hidden; pointer-events: none; z-index: 0; }
+.orbs i { position: absolute; border-radius: 50%; filter: blur(130px); }
+.o1 { width: 700px; height: 700px; left: -200px; top: -200px; background: radial-gradient(circle, #1e90ff, transparent 68%); opacity: .38; }
+.o2 { width: 640px; height: 640px; right: -160px; top: 10%; background: radial-gradient(circle, #7c5cff, transparent 68%); opacity: .32; }
+.o3 { width: 600px; height: 600px; left: 38%; bottom: -240px; background: radial-gradient(circle, #ff4d5e, transparent 68%); opacity: .26; }
+.o4 { width: 560px; height: 560px; left: -150px; bottom: -190px; background: radial-gradient(circle, #16d9b0, transparent 68%); opacity: .24; }
+
+.glass { background: var(--glass); backdrop-filter: blur(22px) saturate(150%); -webkit-backdrop-filter: blur(22px) saturate(150%);
+  border: 1px solid rgba(255,255,255,.14); border-radius: 24px; box-shadow: 0 18px 50px -18px rgba(0,0,0,.75), inset 0 1px 0 rgba(255,255,255,.10); }
+.glass-lite { background: rgba(8,14,28,.82); backdrop-filter: blur(10px); border: 1px solid rgba(255,255,255,.18); border-radius: 14px; }
+
+#map { position: fixed; inset: 0; z-index: 1; background: #0a1020; }
+/* dark map: filter only the tile pane, never the markers */
+.leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(.82) contrast(.92) saturate(.55); }
+.leaflet-container { font-family: var(--font); background: #0a1020; }
+.leaflet-control-attribution { background: rgba(8,14,28,.85) !important; color: var(--text-dim) !important; border-radius: 10px 0 0 0; }
+.leaflet-control-attribution a { color: #8bd8ff !important; }
+.leaflet-bar a { background: rgba(8,14,28,.9); color: var(--text); border-color: rgba(255,255,255,.2); width: 36px; height: 36px; line-height: 36px; }
+.leaflet-bar a:hover { background: rgba(30,44,74,.95); }
+.leaflet-tooltip { background: rgba(8,14,28,.95); color: var(--text); border: 1px solid rgba(255,255,255,.22); border-radius: 10px; box-shadow: none; padding: 6px 10px; }
+.leaflet-tooltip-top:before { border-top-color: rgba(8,14,28,.95); }
+
+/* top-left status strip */
+#strip { position: fixed; z-index: 500; left: 16px; top: 16px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; max-width: calc(100vw - 460px); }
+.brand { display: flex; align-items: center; gap: 10px; padding: 8px 14px 8px 8px; }
+.logo { width: 34px; height: 34px; border-radius: 11px; background: var(--grad); color: #04111d; display: grid; place-items: center; }
+.brand b { font: 700 15px var(--head); letter-spacing: .04em; display: block; line-height: 1.1; }
+.brand small { font-size: 11.5px; color: var(--text-dim); }
+.back { color: var(--text); text-decoration: none; padding: 0 14px; min-height: 44px; display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
+.back:hover { background: rgba(255,255,255,.1); }
+.tag { font: 700 11px var(--head); letter-spacing: .12em; padding: 6px 12px; border-radius: 999px; border: 1px solid rgba(246,196,69,.75); color: var(--demo); background: rgba(8,14,28,.9); white-space: nowrap; }
+.tag.solid { background: var(--demo); color: #1d1500; border-color: transparent; }
+.tag.ok { color: var(--ok); border-color: rgba(74,222,155,.7); }
+.tag.bad { color: var(--critical); border-color: rgba(255,90,102,.75); }
+
+/* right panel */
+#panel { position: fixed; z-index: 600; right: 16px; top: 16px; bottom: 16px; width: 420px; display: flex; flex-direction: column; overflow: hidden; }
+#panel-scroll { overflow-y: auto; padding: 18px 18px 14px; display: flex; flex-direction: column; gap: 16px; }
+.p-head { display: flex; align-items: center; gap: 10px; }
+.p-head h1 { margin: 0; font: 700 19px var(--head); letter-spacing: -.01em; }
+.p-head .sp { flex: 1; }
+.src { font-size: 12.5px; color: var(--text-dim); }
+h2 { margin: 0 0 8px; font: 700 12px var(--head); letter-spacing: .16em; text-transform: uppercase; color: var(--text-dim); }
+.chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.chip { display: inline-flex; align-items: center; gap: 7px; min-height: 44px; padding: 0 12px; border-radius: 999px; cursor: pointer; background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.2); color: var(--text-dim); font-weight: 600; font-size: 13px; }
+.chip:hover { color: var(--text); background: rgba(255,255,255,.1); }
+.chip[aria-pressed="true"] { background: linear-gradient(135deg, rgba(56,189,248,.28), rgba(108,140,255,.24)); border-color: rgba(56,189,248,.65); color: #fff; }
+.chip .n { font: 700 12px var(--head); background: rgba(255,255,255,.14); padding: 1px 8px; border-radius: 999px; }
+.sevdot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+.s-CRITICAL { --c: var(--critical); } .s-HIGH { --c: var(--high); } .s-MEDIUM { --c: var(--medium); } .s-LOW { --c: var(--low); }
+.sevdot { background: var(--c); }
+
+#list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; max-height: 230px; overflow-y: auto; }
+.row { width: 100%; display: flex; align-items: center; gap: 10px; text-align: left; min-height: 56px; padding: 6px 10px; border-radius: 16px; cursor: pointer; background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.1); box-shadow: inset 3px 0 0 var(--c); }
+.row:hover { background: rgba(255,255,255,.09); }
+.row[aria-current="true"] { border-color: rgba(56,189,248,.75); background: rgba(56,189,248,.11); }
+.row .t { flex: 1; min-width: 0; }
+.row .t b { display: block; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row .t span { font-size: 12.5px; color: var(--text-dim); }
+.sev { font: 700 11px var(--head); letter-spacing: .08em; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--c); color: var(--c); background: color-mix(in srgb, var(--c) 14%, transparent); }
+.risk { font: 700 17px var(--head); min-width: 26px; text-align: right; }
+.empty { padding: 18px; text-align: center; color: var(--text-dim); border: 1px dashed rgba(255,255,255,.22); border-radius: 16px; }
+
+#detail { border-radius: 20px; padding: 14px 16px; background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.12); }
+#detail h3 { margin: 0 0 8px; font: 700 17px var(--head); display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+dl { display: grid; grid-template-columns: 108px 1fr; gap: 5px 12px; margin: 0; font-size: 13.5px; }
+dt { color: var(--text-dim); } dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.suggest { margin-top: 10px; padding: 10px 12px; border-radius: 14px; background: rgba(56,189,248,.08); border: 1px solid rgba(56,189,248,.3); font-size: 13.5px; }
+.note { margin: 8px 0 0; font-size: 12.5px; color: var(--demo); }
+.btns { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+.btn { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 16px; border-radius: 14px; cursor: pointer; font-weight: 650; background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.24); }
+.btn:hover { background: rgba(255,255,255,.14); }
+.btn.go { background: var(--grad); color: #04111d; border-color: transparent; }
+.btn[aria-pressed="true"] { border-color: rgba(56,189,248,.8); background: rgba(56,189,248,.2); }
+.btn:disabled { opacity: .5; cursor: not-allowed; }
+.err { margin-top: 8px; color: #ffb3b9; font-size: 13px; }
+
+.toggle { display: flex; align-items: center; gap: 12px; min-height: 44px; cursor: pointer; }
+.toggle input { position: absolute; opacity: 0; width: 44px; height: 44px; margin: 0; cursor: pointer; }
+.toggle .sw { width: 44px; height: 26px; border-radius: 999px; background: rgba(255,255,255,.16); position: relative; flex: none; transition: background .15s; }
+.toggle .sw::after { content: ""; position: absolute; left: 3px; top: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; transition: transform .15s; }
+.toggle input:checked + .sw { background: #2b9fd8; }
+.toggle input:checked + .sw::after { transform: translateX(18px); }
+.toggle input:focus-visible + .sw { outline: 2px solid #8bd8ff; outline-offset: 2px; }
+.toggle { position: relative; }
+
+#log { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
+#log li { display: grid; grid-template-columns: 62px 1fr; gap: 10px; padding-bottom: 8px; border-bottom: 1px solid rgba(255,255,255,.08); }
+#log time { color: var(--text-dim); font: 12px ui-monospace, "Cascadia Mono", Consolas, monospace; padding-top: 1px; }
+#log .k { font-weight: 700; }
+.foot { padding: 10px 18px 14px; border-top: 1px solid rgba(255,255,255,.1); font-size: 12px; color: var(--text-dim); display: flex; flex-direction: column; gap: 3px; }
+.foot b { color: var(--demo); font-weight: 700; }
+
+/* sign-in card */
+#auth { display: none; flex-direction: column; gap: 10px; padding: 14px 16px; border-radius: 20px; background: rgba(255,90,102,.08); border: 1px solid rgba(255,90,102,.4); }
+#auth.on { display: flex; }
+#auth label { font-size: 12.5px; color: var(--text-dim); display: block; margin-bottom: 3px; }
+#auth input { width: 100%; min-height: 44px; border-radius: 12px; padding: 0 12px; background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.24); }
+
+/* map markers */
+.mk { position: relative; display: grid; place-items: center; width: 34px; height: 34px; }
+.mk .dot { width: 30px; height: 30px; border-radius: 50%; background: var(--c); color: #1a0508; border: 3px solid #fff; display: grid; place-items: center; box-shadow: 0 4px 14px rgba(0,0,0,.6); }
+.mk.sel .dot { border-color: #8bd8ff; box-shadow: 0 0 0 5px rgba(56,189,248,.4), 0 4px 14px rgba(0,0,0,.6); }
+.mk.ack .dot { opacity: .78; }
+.mk.med .dot { width: 26px; height: 26px; border-width: 2px; }
+.mk.pulse::before { content: ""; position: absolute; inset: -2px; border-radius: 50%; background: var(--c); opacity: .55; animation: ping 1.7s ease-out infinite; }
+@keyframes ping { 0% { transform: scale(.7); opacity: .6; } 100% { transform: scale(2.3); opacity: 0; } }
+.cam { width: 28px; height: 28px; border-radius: 9px; background: rgba(40,48,66,.96); border: 2px solid #8794ad; color: #dbe3f1; display: grid; place-items: center; box-shadow: 0 3px 10px rgba(0,0,0,.55); }
+.cam.off { opacity: .45; border-style: dashed; }
+.leaflet-div-icon { background: none !important; border: 0 !important; }
+
+@media (max-width: 900px) {
+  #panel { left: 8px; right: 8px; top: auto; bottom: 8px; width: auto; height: 56vh; }
+  #strip { max-width: calc(100vw - 16px); left: 8px; top: 8px; }
+}
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+@media (prefers-reduced-transparency: reduce) { .glass, .glass-lite { backdrop-filter: none; -webkit-backdrop-filter: none; background: #0f1a2e; } }
+</style>
+</head>
+<body>
+<div class="orbs" aria-hidden="true"><i class="o1"></i><i class="o2"></i><i class="o3"></i><i class="o4"></i></div>
+<div id="map" role="application" aria-label="Incident map of Pune with incident and camera markers"></div>
+
+<div id="strip">
+  <div class="glass brand"><span class="logo" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-7.7 8.9a1 1 0 01-.6 0C7.5 20.5 4 18 4 13V6a1 1 0 011-1c2 0 4.5-1.2 6.2-2.7a1.2 1.2 0 011.6 0C14.5 3.8 17 5 19 5a1 1 0 011 1z"/><path d="M9 12l2 2 4-4"/></svg></span>
+    <span><b>SENTINEL-X OMEGA</b><small>Incident tracking map</small></span></div>
+  <a class="glass back" href="index.html#/overview">&larr; Overview</a>
+  <span class="tag solid">ILLUSTRATIVE DEMO DATA</span><span class="tag">DEMO MODE</span>
+  <span class="tag" id="det">Detector: demo heuristic</span><span class="tag" id="src" role="status">Connecting…</span>
+</div>
+
+<aside id="panel" class="glass" aria-label="Incidents">
+  <div id="panel-scroll">
+    <div class="p-head"><h1>Incidents</h1><span class="sp"></span><span class="src" id="clock" aria-hidden="true"></span></div>
+
+    <form id="auth" aria-label="Sign in">
+      <strong id="auth-title">Sign in to load live incidents</strong>
+      <div><label for="em">E-mail</label><input id="em" type="email" autocomplete="username" required></div>
+      <div><label for="pw">Password</label><input id="pw" type="password" autocomplete="current-password" required minlength="8"></div>
+      <div class="btns" style="margin:0"><button class="btn go" type="submit">Sign in</button><button class="btn" type="button" id="use-demo">Use illustrative demo data</button></div>
+      <div class="err" id="auth-err" role="alert"></div>
+    </form>
+
+    <section aria-labelledby="h-filter"><h2 id="h-filter">Severity filter</h2><div class="chips" id="chips" role="group" aria-label="Filter incidents by severity"></div></section>
+    <section aria-labelledby="h-list"><h2 id="h-list">Incident list</h2><ul id="list"></ul></section>
+    <section aria-labelledby="h-det"><h2 id="h-det">Incident detail</h2><div id="detail" aria-live="polite"></div></section>
+    <section aria-labelledby="h-trk"><h2 id="h-trk">Tracking</h2>
+      <label class="toggle"><input type="checkbox" id="auto"><span class="sw" aria-hidden="true"></span><span>Auto-track new</span></label>
+      <div class="src" style="margin-top:2px">Flies to new Critical or High incidents once each.</div></section>
+    <section aria-labelledby="h-log"><h2 id="h-log">Tracking log <span class="src" style="text-transform:none;letter-spacing:0;font-weight:500">(last 6 events)</span></h2><ol id="log" aria-live="polite"></ol></section>
+  </div>
+  <div class="foot"><span><b>Recommendation only.</b> Nothing is sent to emergency services.</span>
+    <span>Synthetic clip, not real footage · Locations are illustrative demo locations.</span></div>
+</aside>
+
+<script src="vendor/leaflet/leaflet.js"></script>
+<script>
+"use strict";
+/* ============================== configuration ============================== */
+const POLL_MS = 5000;
+const PUNE = [18.5204, 73.8567];
+const API_BASE = (() => {
+  try { const o = localStorage.getItem("sx_api_base"); if (o) return o.replace(/\/$/, ""); } catch (e) { /* storage blocked */ }
+  return location.protocol.indexOf("http") === 0 ? location.origin : "http://localhost:8000";
+})();
+const SEV_RANK = { CRITICAL: 4, HIGH: 3, MEDIUM: 2, LOW: 1 };
+const ACTIVE = ["OPEN", "ACKNOWLEDGED", "IN_PROGRESS"];
+const HAZARD = { FIRE: "Fire", SMOKE: "Smoke", ROAD_ACCIDENT: "Road accident", ELECTRICAL_SPARK: "Electrical spark", PERSON_FALL: "Person fall" };
+const STATUS = { OPEN: "Needs review", ACKNOWLEDGED: "Acknowledged", IN_PROGRESS: "In progress", RESOLVED: "Resolved", FALSE_ALARM: "Dismissed" };
+const reduceMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+const ICONS = {
+  FIRE: '<path d="M8.5 14.5A2.5 2.5 0 0011 12c0-1.4-.5-2-1-3-1.1-2.2-.2-4.1 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 11-14 0c0-1.2.4-2.4 1-3a2.5 2.5 0 002.5 2.5z"/>',
+  SMOKE: '<path d="M17.7 7.7a2.5 2.5 0 111.8 4.3H2M9.6 4.6A2 2 0 1111 8H2M12.6 19.4A2 2 0 1014 16H2"/>',
+  ELECTRICAL_SPARK: '<path d="M13 2L3 14h9l-1 8 10-12h-9z"/>',
+  ROAD_ACCIDENT: '<path d="M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9l-1.4 2.9A3.7 3.7 0 002 12v4c0 .6.4 1 1 1h2"/><circle cx="7" cy="17" r="2"/><path d="M9 17h6"/><circle cx="17" cy="17" r="2"/>',
+  PERSON_FALL: '<circle cx="12" cy="5" r="2"/><path d="M12 7v6M8 21l4-8 4 8M6 11l6-1 6 1"/>',
+  CAMERA: '<path d="M14.5 4h-5L7 7H4a2 2 0 00-2 2v9a2 2 0 002 2h16a2 2 0 002-2V9a2 2 0 00-2-2h-3z"/><circle cx="12" cy="13" r="3"/>',
+};
+const svg = (name, size) => '<svg width="' + size + '" height="' + size + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICONS[name] || ICONS.FIRE) + "</svg>";
+
+/* ============================== tiny DOM helper (text only, no innerHTML for data) ============================== */
+function h(tag, attrs) {
+  const el = document.createElement(tag);
+  if (attrs) for (const k in attrs) { if (k === "class") el.className = attrs[k]; else if (k === "text") el.textContent = attrs[k]; else el.setAttribute(k, attrs[k]); }
+  for (let i = 2; i < arguments.length; i++) { const c = arguments[i]; if (c !== null && c !== undefined && c !== false) el.append(c.nodeType ? c : document.createTextNode(String(c))); }
+  return el;
+}
+const $ = (s) => document.querySelector(s);
+const hz = (t) => HAZARD[t] || String(t || "").replace(/_/g, " ").toLowerCase().replace(/^./, (c) => c.toUpperCase());
+const camCode = (id) => (id ? "CAM-" + String(Math.abs(id)).padStart(3, "0") : "—");
+const incCode = (inc) => (inc.id < 0 ? "DEMO-" + String(-inc.id).padStart(3, "0") : "INC-" + String(inc.id).padStart(5, "0"));
+const hhmmss = (d) => d.toLocaleTimeString([], { hour12: false });
+const when = (iso) => { const d = new Date(iso); return isNaN(d) ? "—" : d.toLocaleString([], { dateStyle: "medium", timeStyle: "short" }); };
+
+/* ============================== pure logic (also used by the tests) ============================== */
+/** Severity first (most severe on top), then most recent activity. */
+function sortIncidents(list) {
+  return list.slice().sort((a, b) => (SEV_RANK[b.severity] - SEV_RANK[a.severity])
+    || (new Date(b.last_detection_at || b.detection_timestamp || 0) - new Date(a.last_detection_at || a.detection_timestamp || 0)));
+}
+/** Compare two polls; returns events for new incidents, status changes and risk changes. No change => no events. */
+function diffIncidents(prev, next) {
+  const events = [];
+  for (const inc of next) {
+    const old = prev.get(inc.id);
+    if (!old) { events.push({ kind: "new", inc, text: "New " + inc.severity + " " + hz(inc.incident_type).toLowerCase() + " at " + (inc.location_name || "unknown location") }); continue; }
+    if (old.status !== inc.status) events.push({ kind: "status", inc, text: incCode(inc) + " status " + (STATUS[old.status] || old.status) + " → " + (STATUS[inc.status] || inc.status) });
+    const r0 = old.risk_score === null || old.risk_score === undefined ? null : Math.round(old.risk_score);
+    const r1 = inc.risk_score === null || inc.risk_score === undefined ? null : Math.round(inc.risk_score);
+    if (r0 !== r1) events.push({ kind: "risk", inc, text: incCode(inc) + " risk " + (r0 === null ? "n/a" : r0) + " → " + (r1 === null ? "n/a" : r1) });
+  }
+  return events;
+}
+
+/* ============================== illustrative demo data (never mixed with API data) ============================== */
+const mins = (m) => new Date(Date.now() - m * 60000).toISOString();
+const DEMO = {
+  locations: [
+    { id: -1, name: "Pune Junction", latitude: 18.5289, longitude: 73.8744 }, { id: -2, name: "Hinjewadi", latitude: 18.5912, longitude: 73.7389 },
+    { id: -3, name: "Wakad", latitude: 18.5987, longitude: 73.7609 }, { id: -4, name: "Baner", latitude: 18.5590, longitude: 73.7868 },
+    { id: -5, name: "Kharadi", latitude: 18.5515, longitude: 73.9477 }, { id: -6, name: "Hadapsar", latitude: 18.5089, longitude: 73.9260 },
+  ],
+  cameras: [
+    { id: -1, name: "Pune Junction (demo feed)", status: "ONLINE", location_id: -1 }, { id: -2, name: "Baner", status: "ONLINE", location_id: -4 },
+    { id: -3, name: "Hinjewadi", status: "ONLINE", location_id: -2 }, { id: -4, name: "Kharadi", status: "ONLINE", location_id: -5 },
+    { id: -5, name: "Wakad", status: "ONLINE", location_id: -3 }, { id: -9, name: "Hadapsar", status: "OFFLINE", location_id: -6 },
+  ],
+  incidents() {
+    return [
+      { id: -1, incident_type: "FIRE", severity: "CRITICAL", status: "OPEN", risk_score: 92, location_id: -1, camera_id: -1, detection_timestamp: mins(3), last_detection_at: mins(1), recommended_department: "Fire Brigade", is_demo: true },
+      { id: -2, incident_type: "FIRE", severity: "HIGH", status: "OPEN", risk_score: 71, location_id: -2, camera_id: -3, detection_timestamp: mins(11), last_detection_at: mins(9), recommended_department: "Fire Brigade", is_demo: true },
+      { id: -3, incident_type: "ELECTRICAL_SPARK", severity: "HIGH", status: "ACKNOWLEDGED", risk_score: 68, location_id: -5, camera_id: -4, detection_timestamp: mins(26), last_detection_at: mins(24), recommended_department: "Electricity Board", is_demo: true },
+      { id: -4, incident_type: "SMOKE", severity: "MEDIUM", status: "OPEN", risk_score: 49, location_id: -4, camera_id: -2, detection_timestamp: mins(38), last_detection_at: mins(35), recommended_department: "Fire Brigade", is_demo: true },
+      { id: -5, incident_type: "PERSON_FALL", severity: "MEDIUM", status: "ACKNOWLEDGED", risk_score: 41, location_id: -3, camera_id: -5, detection_timestamp: mins(52), last_detection_at: mins(50), recommended_department: "Ambulance / EMS", is_demo: true },
+    ];
+  },
+};
+
+/* ============================== API (bearer token from the dashboard session) ============================== */
+const store = {
+  get token() { try { return sessionStorage.getItem("sx_token"); } catch (e) { return null; } },
+  get user() { try { return JSON.parse(sessionStorage.getItem("sx_user") || "null"); } catch (e) { return null; } },
+  save(t, u) { try { sessionStorage.setItem("sx_token", t); sessionStorage.setItem("sx_user", JSON.stringify(u)); } catch (e) { /* blocked */ } },
+  clear() { try { sessionStorage.removeItem("sx_token"); sessionStorage.removeItem("sx_user"); } catch (e) { /* blocked */ } },
+};
+class ApiError extends Error { constructor(status, code, msg) { super(msg); this.status = status; this.code = code; } }
+async function call(method, path, opts) {
+  opts = opts || {};
+  const headers = {};
+  if (store.token) headers.Authorization = "Bearer " + store.token;      // never logged or shown
+  let body;
+  if (opts.json !== undefined) { headers["Content-Type"] = "application/json"; body = JSON.stringify(opts.json); }
+  if (opts.form) body = opts.form;
+  let res;
+  try { res = await fetch(API_BASE + "/api/v1" + path, { method, headers, body }); }
+  catch (e) { throw new ApiError(0, "NETWORK_ERROR", "Cannot reach the API at " + API_BASE); }
+  if (!res.ok) {
+    let err = { code: "HTTP_" + res.status, message: res.statusText || "Request failed" };
+    try { const j = await res.json(); if (j && j.error) err = j.error; } catch (e) { /* not JSON */ }
+    throw new ApiError(res.status, err.code, err.message);
+  }
+  return res.status === 204 ? null : res.json();
+}
+async function fetchAllIncidents() {
+  const first = await call("GET", "/incidents?page=1&page_size=100");
+  let items = first.items.slice();
+  for (let p = 2; p <= Math.min(first.pages, 5); p++) items = items.concat((await call("GET", "/incidents?page=" + p + "&page_size=100")).items);
+  return items;
+}
+
+/* ============================== state ============================== */
+const S = {
+  mode: "connecting",              // live | demo | auth | connecting
+  incidents: [], cameras: [], locations: [], prev: null,
+  filter: "ALL", selected: null, tracking: null, auto: false, flown: new Set(), log: [], busy: false, detailErr: "", localAck: {}, timer: null, demoReason: "",
+};
+let map, incLayer, camLayer;
+const markers = new Map();
+
+/* ============================== map ============================== */
+function initMap() {
+  map = L.map("map", { center: PUNE, zoom: 12, zoomControl: true, attributionControl: true, zoomAnimation: !reduceMotion, fadeAnimation: !reduceMotion });
+  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> contributors',
+  }).addTo(map);
+  camLayer = L.layerGroup().addTo(map);
+  incLayer = L.layerGroup().addTo(map);
+  map.on("dragstart", () => { if (S.tracking !== null) { S.tracking = null; renderDetail(); addLog("info", "Tracking stopped (map moved by hand)"); } });
+}
+const locById = (id) => S.locations.find((l) => l.id === id);
+const camById = (id) => S.cameras.find((c) => c.id === id);
+/** Position of an incident: its location, else its camera's location. null when neither has coordinates. */
+function posOf(inc) {
+  let loc = inc.location_id !== null && inc.location_id !== undefined ? locById(inc.location_id) : null;
+  if (!loc && inc.camera_id) { const c = camById(inc.camera_id); if (c) loc = locById(c.location_id); }
+  return loc && loc.latitude !== null && loc.latitude !== undefined ? { lat: loc.latitude, lon: loc.longitude, loc } : null;
+}
+/** Several incidents at one location are spread on a small ring so every pin stays clickable. */
+function placed(incidents) {
+  const groups = new Map();
+  for (const i of incidents) { const p = posOf(i); if (!p) continue; const k = p.lat + "," + p.lon; if (!groups.has(k)) groups.set(k, []); groups.get(k).push([i, p]); }
+  const out = new Map();
+  groups.forEach((arr) => arr.forEach(([i, p], idx) => {
+    if (arr.length === 1) { out.set(i.id, [p.lat, p.lon]); return; }
+    const a = (idx / arr.length) * 2 * Math.PI;
+    out.set(i.id, [p.lat + 0.0018 * Math.sin(a), p.lon + 0.0018 * Math.cos(a) / Math.cos(p.lat * Math.PI / 180)]);
+  }));
+  return out;
+}
+function tipFor(inc) {
+  return h("div", null, h("b", { text: incCode(inc) + " · " + hz(inc.incident_type) }), h("div", { text: inc.severity + " · " + (STATUS[inc.status] || inc.status) }), h("div", { text: inc.location_name || "Unknown location" }));
+}
+function drawMarkers() {
+  incLayer.clearLayers(); camLayer.clearLayers(); markers.clear();
+  for (const c of S.cameras) {
+    const loc = locById(c.location_id);
+    if (!loc || loc.latitude === null || loc.latitude === undefined) continue;
+    const off = c.status === "OFFLINE" || c.status === "ERROR";
+    const icon = L.divIcon({ className: "", html: '<div class="cam' + (off ? " off" : "") + '">' + svg("CAMERA", 16) + "</div>", iconSize: [28, 28], iconAnchor: [-6, 14] });
+    const m = L.marker([loc.latitude, loc.longitude], { icon, keyboard: false, zIndexOffset: -500, alt: "Camera " + camCode(c.id) }).addTo(camLayer);
+    m.bindTooltip(h("div", null, h("b", { text: camCode(c.id) + " · " + c.name }), h("div", { text: off ? "OFFLINE" : S.mode === "demo" ? "SIMULATED" : (c.status === "UNKNOWN" ? "Not started" : "ONLINE") })), { direction: "top" });
+  }
+  const act = sortIncidents(S.incidents.filter((i) => ACTIVE.indexOf(i.status) >= 0 && (S.filter === "ALL" || i.severity === S.filter)));
+  const pos = placed(act);
+  for (const inc of act) {
+    const ll = pos.get(inc.id); if (!ll) continue;
+    const hot = (inc.severity === "CRITICAL" || inc.severity === "HIGH") && inc.status === "OPEN";
+    const cls = "mk s-" + inc.severity + (hot ? " pulse" : "") + (inc.status !== "OPEN" ? " ack" : "") + (inc.severity === "MEDIUM" || inc.severity === "LOW" ? " med" : "") + (S.selected === inc.id ? " sel" : "");
+    const icon = L.divIcon({ className: "", html: '<div class="' + cls + '"><span class="dot">' + svg(inc.incident_type, 15) + "</span></div>", iconSize: [34, 34], iconAnchor: [17, 17] });
+    const m = L.marker(ll, { icon, zIndexOffset: SEV_RANK[inc.severity] * 100, alt: incCode(inc) + " " + inc.severity + " " + hz(inc.incident_type), keyboard: true }).addTo(incLayer);
+    m.bindTooltip(tipFor(inc), { direction: "top", offset: [0, -14] });
+    m.on("click", () => select(inc.id, false));
+    markers.set(inc.id, m);
+  }
+}
+function goTo(inc, zoom) {
+  const p = placed([inc]).get(inc.id); if (!p) return false;
+  const z = zoom || Math.max(map.getZoom(), 14);
+  if (reduceMotion) map.setView(p, z, { animate: false }); else map.flyTo(p, z, { duration: 1.1 });
+  return true;
+}
+
+/* ============================== panel rendering ============================== */
+function renderChips() {
+  const box = $("#chips"); box.textContent = "";
+  const act = S.incidents.filter((i) => ACTIVE.indexOf(i.status) >= 0);
+  [["ALL", "All"], ["CRITICAL", "Critical"], ["HIGH", "High"], ["MEDIUM", "Medium"], ["LOW", "Low"]].forEach(([k, t]) => {
+    const n = k === "ALL" ? act.length : act.filter((i) => i.severity === k).length;
+    if (k === "LOW" && !n && S.filter !== "LOW") return;
+    const b = h("button", { type: "button", class: "chip", "aria-pressed": S.filter === k ? "true" : "false", "data-f": k }, k !== "ALL" ? h("span", { class: "sevdot s-" + k }) : null, t, h("span", { class: "n", text: String(n) }));
+    b.addEventListener("click", () => { S.filter = k; renderAll(); });
+    box.append(b);
+  });
+}
+function renderList() {
+  const ul = $("#list"); ul.textContent = "";
+  const rows = sortIncidents(S.incidents.filter((i) => ACTIVE.indexOf(i.status) >= 0 && (S.filter === "ALL" || i.severity === S.filter)));
+  if (!rows.length) { ul.append(h("li", { class: "empty", text: S.incidents.length ? "No incidents match this filter." : "No incidents." })); return; }
+  rows.forEach((inc) => {
+    const risk = inc.risk_score === null || inc.risk_score === undefined ? "n/a" : Math.round(inc.risk_score);
+    const b = h("button", { type: "button", class: "row s-" + inc.severity, "aria-current": S.selected === inc.id ? "true" : "false", "aria-label": hz(inc.incident_type) + " at " + (inc.location_name || "unknown location") + ", " + inc.severity + " severity, risk " + risk },
+      h("span", { class: "t" }, h("b", { text: hz(inc.incident_type) + " · " + (inc.location_name || "Unknown location") }), h("span", { text: camCode(inc.camera_id) + " · " + (STATUS[inc.status] || inc.status) })),
+      h("span", { class: "sev", text: inc.severity }), h("span", { class: "risk", text: String(risk) }));
+    b.addEventListener("click", () => select(inc.id, true));
+    ul.append(h("li", null, b));
+  });
+}
+function renderDetail() {
+  const box = $("#detail"); box.textContent = "";
+  const inc = S.incidents.find((i) => i.id === S.selected);
+  if (!inc) { box.append(h("div", { class: "empty", text: "Select an incident from the list or the map." })); return; }
+  const p = posOf(inc), cam = inc.camera_id ? camById(inc.camera_id) : null;
+  const risk = inc.risk_score === null || inc.risk_score === undefined ? "n/a (manual report)" : String(Math.round(inc.risk_score));
+  box.append(h("h3", null, hz(inc.incident_type), h("span", { class: "sev s-" + inc.severity, text: inc.severity })));
+  box.append(h("dl", null,
+    h("dt", { text: "Incident" }), h("dd", { text: incCode(inc) }),
+    h("dt", { text: "Risk" }), h("dd", { text: risk }),
+    h("dt", { text: "Camera" }), h("dd", { text: inc.camera_id ? camCode(inc.camera_id) + (cam ? " · " + cam.name : "") : "None (location chosen at upload)" }),
+    h("dt", { text: "Coordinates" }), h("dd", { text: p ? p.lat.toFixed(4) + ", " + p.lon.toFixed(4) : "No coordinates stored" }),
+    h("dt", { text: "Status" }), h("dd", { text: (STATUS[inc.status] || inc.status) + (S.localAck[inc.id] ? " (local demo)" : "") }),
+    h("dt", { text: "First seen" }), h("dd", { text: when(inc.detection_timestamp) })));
+  box.append(h("div", { class: "suggest" }, h("b", { text: "Suggested response: " }), (inc.recommended_department || "operator review") + " · for operator review"));
+  box.append(h("p", { class: "note", text: "Recommendation only. Nothing is sent to emergency services." + (S.mode === "demo" ? " Synthetic clip, not real footage." : "") }));
+  const canAck = inc.status === "OPEN" && !S.busy && !(S.mode === "live" && store.user && store.user.role === "VIEWER");
+  const track = h("button", { type: "button", class: "btn", "aria-pressed": S.tracking === inc.id ? "true" : "false" }, S.tracking === inc.id ? "Stop tracking" : "Track on map");
+  if (!p) track.disabled = true;
+  track.addEventListener("click", () => toggleTrack(inc));
+  const ack = h("button", { type: "button", class: "btn go" }, S.busy ? "Acknowledging…" : inc.status === "OPEN" ? "Acknowledge" : "Acknowledged");
+  ack.disabled = !canAck; ack.addEventListener("click", () => acknowledge(inc));
+  box.append(h("div", { class: "btns" }, ack, track));
+  if (S.mode === "live" && store.user && store.user.role === "VIEWER") box.append(h("div", { class: "err", text: "Your role (VIEWER) cannot acknowledge incidents." }));
+  if (S.mode === "demo") box.append(h("p", { class: "note", text: "Demo mode: Acknowledge changes this page only (local demo)." }));
+  if (S.detailErr) box.append(h("div", { class: "err", role: "alert", text: S.detailErr }));
+}
+function renderLog() {
+  const ol = $("#log"); ol.textContent = "";
+  if (!S.log.length) { ol.append(h("li", null, h("time", { text: "—" }), h("span", { text: "No events yet. Changes appear here as the data updates." }))); return; }
+  S.log.slice(0, 6).forEach((e) => ol.append(h("li", null, h("time", { datetime: e.at.toISOString(), text: hhmmss(e.at) }), h("span", null, h("span", { class: "k", text: ({ new: "New · ", status: "Status · ", risk: "Risk · ", ack: "Acknowledged · ", info: "" })[e.kind] || "" }), e.text))));
+}
+function renderStrip() {
+  const el = $("#src");
+  const map = { live: ["Source: live API", "tag ok"], demo: ["DEMO DATA · simulated live feed", "tag"], auth: ["Sign-in required", "tag bad"], connecting: ["Connecting…", "tag"] };
+  el.textContent = map[S.mode][0]; el.className = map[S.mode][1];
+  el.title = S.mode === "demo" ? (S.demoReason || "") : "";
+  $("#auth").classList.toggle("on", S.mode === "auth");
+}
+function renderAll() { renderStrip(); renderChips(); renderList(); renderDetail(); renderLog(); if (map) drawMarkers(); }
+function addLog(kind, text) { S.log.unshift({ kind, text, at: new Date() }); S.log = S.log.slice(0, 50); renderLog(); }
+function toast(msg, tone) {
+  let box = $("#toasts");
+  if (!box) { box = h("div", { id: "toasts", role: "status", style: "position:fixed;z-index:900;left:16px;bottom:44px;display:flex;flex-direction:column;gap:8px;max-width:360px" }); document.body.append(box); }
+  const t = h("div", { class: "glass-lite", style: "padding:10px 14px;border-left:4px solid " + (tone === "error" ? "var(--critical)" : "var(--ok)"), text: msg });
+  box.append(t); setTimeout(() => t.remove(), 5200);
+}
+
+/* ============================== behaviour ============================== */
+function select(id, centre) {
+  S.selected = id; S.detailErr = "";
+  const inc = S.incidents.find((i) => i.id === id);
+  renderList(); renderDetail(); drawMarkers();
+  if (centre && inc) goTo(inc);
+}
+function toggleTrack(inc) {
+  if (S.tracking === inc.id) { S.tracking = null; addLog("info", "Stopped tracking " + incCode(inc)); }
+  else { S.tracking = inc.id; if (!goTo(inc, 15)) { S.tracking = null; return; } addLog("info", "Tracking " + incCode(inc) + " on the map"); }
+  renderDetail();
+}
+function followTracked() {
+  if (S.tracking === null) return;
+  const inc = S.incidents.find((i) => i.id === S.tracking);
+  const p = inc && placed([inc]).get(inc.id);
+  if (!inc || ACTIVE.indexOf(inc.status) < 0 || !p) { S.tracking = null; renderDetail(); return; }   // gone, closed, or no position
+  const c = map.getCenter();
+  if (Math.abs(c.lat - p[0]) > 1e-6 || Math.abs(c.lng - p[1]) > 1e-6) map.panTo(p, { animate: !reduceMotion });
+}
+async function acknowledge(inc) {
+  if (S.busy) return;
+  S.detailErr = "";
+  if (S.mode === "demo") {                                   // there is no backend to ask: local, labelled demo behaviour
+    inc.status = "ACKNOWLEDGED"; S.localAck[inc.id] = true; addLog("ack", incCode(inc) + " (local demo, not sent anywhere)"); renderAll(); return;
+  }
+  S.busy = true; renderDetail();
+  try {
+    const out = await call("PATCH", "/incidents/" + inc.id, { json: { status: "ACKNOWLEDGED" } });   // contract: IncidentUpdate{status}
+    if (!out || out.status !== "ACKNOWLEDGED") throw new ApiError(200, "UNEXPECTED", "The server did not confirm the acknowledgment.");
+    toast(incCode(inc) + " acknowledged", "ok");
+    await poll(true);                                        // the list is rebuilt from the server's data
+  } catch (e) {
+    if (e.status === 401) { goAuth("Your session has expired."); }
+    else { S.detailErr = "Could not acknowledge: " + e.message; toast(S.detailErr, "error"); }
+  } finally { S.busy = false; renderDetail(); }
+}
+
+function applyData(incidents, cameras, locations, first) {
+  const nextMap = new Map(incidents.map((i) => [i.id, i]));
+  if (!first && S.prev) {
+    const events = diffIncidents(S.prev, incidents);
+    events.slice().reverse().forEach((e) => {
+      addLog(e.kind, e.text);
+      if (e.kind === "new") {
+        toast(e.text, e.inc.severity === "CRITICAL" ? "error" : "ok");
+        if (S.auto && (e.inc.severity === "CRITICAL" || e.inc.severity === "HIGH") && !S.flown.has(e.inc.id)) { S.flown.add(e.inc.id); S.incidents = incidents; S.cameras = cameras; S.locations = locations; goTo(e.inc, 14); }
+      }
+    });
+  } else if (first) { addLog("info", "Loaded " + incidents.filter((i) => ACTIVE.indexOf(i.status) >= 0).length + " active incidents" + (S.mode === "demo" ? " (illustrative)" : "")); }
+  S.prev = nextMap; S.incidents = incidents; S.cameras = cameras; S.locations = locations;
+  if (S.selected !== null && !nextMap.has(S.selected)) S.selected = null;
+  if (S.selected === null) { const top = sortIncidents(incidents.filter((i) => ACTIVE.indexOf(i.status) >= 0))[0]; S.selected = top ? top.id : null; }
+  renderAll(); followTracked();
+}
+
+let firstLoad = true;
+async function poll(force) {
+  if (S.mode === "demo" || S.mode === "auth") return;
+  if (!store.token) { goAuth("Sign in to load live incidents."); return; }
+  try {
+    const [incidents, cameras, locations] = await Promise.all([fetchAllIncidents(), call("GET", "/cameras"), call("GET", "/locations")]);   // the three polled endpoints
+    S.mode = "live";
+    applyData(incidents, cameras, locations, firstLoad); firstLoad = false;
+    call("GET", "/health").then((hlt) => { const d = $("#det"); d.textContent = hlt.model_weights_present ? "Detector: trained model" : "Detector: demo heuristic"; }).catch(() => {});
+  } catch (e) {
+    if (e.status === 401) { goAuth("Your session has expired. Sign in again."); return; }
+    if (e.status === 0 || e.status >= 500) { goDemo(e.status === 0 ? "The API could not be reached." : "The API returned an error."); return; }
+    S.detailErr = e.message; renderAll();
+  }
+}
+function goDemo(reason) {
+  S.mode = "demo"; S.demoReason = reason; clearInterval(S.timer); S.timer = null; S.localAck = {};
+  S.prev = null; firstLoad = true;
+  applyData(DEMO.incidents(), DEMO.cameras, DEMO.locations, true); firstLoad = false;
+  addLog("info", "DEMO DATA · simulated live feed. " + reason);
+  map.setView(PUNE, 12, { animate: false });
+}
+function goAuth(msg) {
+  store.clear(); S.mode = "auth"; clearInterval(S.timer); S.timer = null;
+  $("#auth-title").textContent = msg; renderStrip();
+}
+async function signIn(ev) {
+  ev.preventDefault();
+  const err = $("#auth-err"); err.textContent = "";
+  const f = new URLSearchParams({ username: $("#em").value, password: $("#pw").value });
+  try {
+    const res = await call("POST", "/auth/login", { form: f });
+    store.save(res.access_token, res.user); $("#pw").value = "";
+    S.mode = "connecting"; firstLoad = true; S.prev = null; await poll(); if (S.mode === "live") startTimer();
+  } catch (e) { err.textContent = e.status === 0 ? "Cannot reach the API. You can use the illustrative demo data instead." : e.message; }
+}
+function startTimer() { clearInterval(S.timer); S.timer = setInterval(() => { if (!document.hidden) poll(); }, POLL_MS); }
+
+/* ============================== boot ============================== */
+function boot() {
+  initMap();
+  $("#auto").addEventListener("change", (e) => { S.auto = e.target.checked; addLog("info", "Auto-track new " + (S.auto ? "on" : "off")); });
+  $("#auth").addEventListener("submit", signIn);
+  $("#use-demo").addEventListener("click", () => goDemo("You chose illustrative demo data."));
+  setInterval(() => { $("#clock").textContent = hhmmss(new Date()); }, 1000);
+  renderAll();
+  (async () => { await poll(); if (S.mode === "live") startTimer(); })();
+}
+window.__sx = { sortIncidents, diffIncidents, S, poll, goDemo };   // test hook (no secrets exposed)
+boot();
+</script>
+</body>
+</html>
