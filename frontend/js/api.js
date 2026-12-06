@@ -91,6 +91,7 @@ export const api = {
   login: (email, password) => request("POST", "/auth/login", { form: new URLSearchParams({ username: email, password }) }),
   me: () => request("GET", "/auth/me"),
   health: () => request("GET", "/health"),
+  mapConfig: () => request("GET", "/map-config"),
   summary: (days = 14) => request("GET", "/dashboard/summary", { query: { days } }),
   config: () => request("GET", "/system/config"),
   logs: (query) => request("GET", "/system/logs", { query }),

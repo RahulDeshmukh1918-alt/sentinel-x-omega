@@ -4,6 +4,7 @@ import {
   fmtTime, hazardIcon, hbars, html, incId, label, mount, options, raw, relTime, severityBadge, sourceName, statusBadge, toast, riskMeter,
 } from "../js/dashboard.js";
 import { DEMO_CAMERAS, DEMO_HAZARD_MIX, DEMO_INCIDENTS, DEMO_LABEL, DEMO_LOCATIONS } from "../js/demo-data.js";
+import { GoogleLiveMap } from "../js/gmap.js";
 import { LiveMap, camState, isResolved, legendHtml, provenance, reportIncidentDialog } from "../js/mapkit.js";
 import { bySeverity, icon, statusPill, statusText } from "../js/ui.js";
 
@@ -133,9 +134,41 @@ export async function render(root, ctx = {}) {
   const head = (title, sub, extra = "") => html`<header class="panel-head"><div><h2>${title}</h2>${sub ? html`<div class="panel-sub">${sub}</div>` : ""}</div><div class="spacer"></div>${extra}</header>`;
 
   // ---------------------------------------------------------------- map
-  const lm = new LiveMap($("#dmap", root), { onSelect: (id) => select(id, false), onCamera: (id) => selectCamera(id, false) });
+  // Map provider: Google Maps when the backend has GOOGLE_MAPS_API_KEY, else OpenStreetMap (Leaflet). Whenever Google is
+  // not used the reason is shown on the map, and the OpenStreetMap map is labelled as such: never a fake Google map.
+  const handlers = { onSelect: (id) => select(id, false), onCamera: (id) => selectCamera(id, false) };
+  const lm = {
+    impl: null, kind: null,
+    focusCamera: (...a) => (lm.impl ? lm.impl.focusCamera(...a) : false), focus: (...a) => (lm.impl ? lm.impl.focus(...a) : false),
+    update: (a) => lm.impl && lm.impl.update(a), destroy: () => { window.__sxOnGmAuthFail = null; if (lm.impl) lm.impl.destroy(); },
+  };
   let mapReady = false;
-  lm.init().then(() => { mapReady = true; $("#dmap", root).__leaflet = lm.map; drawMap(); }).catch((e) => { const n = $("#map-note", root); n.hidden = false; n.textContent = `Map library unavailable (${e.message}).`; });
+  const note = (msg) => { const n = $("#map-note", root); if (n) { n.hidden = !msg; n.textContent = msg || ""; } };
+  let osmStart = null;
+  const startOsm = (reason) => (osmStart = osmStart || startOsmNow(reason));       // single flight: auth failure and load failure can both fire
+  async function startOsmNow(reason) {
+    const host = $("#dmap", root); if (!host) return;
+    if (lm.impl) { try { lm.impl.destroy(); } catch { /* already gone */ } lm.impl = null; mapReady = false; }
+    host.innerHTML = ""; host.className = "dmap-host";
+    const osm = new LiveMap(host, handlers);
+    await osm.init();
+    lm.impl = osm; lm.kind = "osm"; mapReady = true; host.__leaflet = osm.map; if (reason) note(reason);
+    drawMap();
+  }
+  (async () => {
+    let cfg = { provider: "osm" };
+    try { cfg = await api.mapConfig(); } catch { /* backend unreachable: the dashboard shows that elsewhere; use OSM */ }
+    if (cfg.provider === "google" && cfg.google_maps_api_key) {
+      window.__sxOnGmAuthFail = (msg) => { startOsm(`Google Maps could not be used: ${msg}. Showing OpenStreetMap instead.`).catch(() => {}); };
+      try {
+        const g = new GoogleLiveMap($("#dmap", root), { apiKey: cfg.google_maps_api_key, ...handlers, canAct: canOperate,
+          onAction: (kind, id) => { if (kind === "viewcam") selectCamera(id, true); else act(kind, id); } });
+        await g.init();
+        lm.impl = g; lm.kind = "google"; mapReady = true; $("#dmap", root).__gmap = g.map; drawMap(); return;
+      } catch (e) { await startOsm(`Google Maps could not be used: ${e.message}. Showing OpenStreetMap instead.`); return; }
+    }
+    await startOsm("Google Maps is not configured (no GOOGLE_MAPS_API_KEY on the server), so this is the OpenStreetMap map. See the README section “Google Maps setup”.");
+  })().catch((e) => note(`Map library unavailable (${e.message}).`));
   $("#legend", root).innerHTML = legendHtml();
   function drawMap() {
     if (!mapReady || !st.d) return;

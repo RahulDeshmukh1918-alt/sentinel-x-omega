@@ -99,7 +99,8 @@ export function incidentTip(i) {
 export function legendHtml() {
   return `<div class="map-legend-row">${HAZARD_ORDER.map((h) => `<span>${hazardIcon(h, 13)} ${escapeHtml(label(h))}</span>`).join("")}</div>
     <div class="map-legend-row"><span><i class="lg sev-CRITICAL"></i>Critical</span><span><i class="lg sev-HIGH"></i>High</span><span><i class="lg sev-MEDIUM"></i>Medium</span><span><i class="lg sev-LOW"></i>Low</span>
-    <span><i class="lg resolved"></i>Resolved (faded)</span><span><i class="lg cam-online"></i>Camera online</span><span><i class="lg cam-offline"></i>Offline</span><span><i class="lg cam-unknown"></i>Not started</span></div>`;
+    <span><i class="lg resolved"></i>Resolved (faded)</span><span><i class="lg cam-online"></i>Camera online</span><span><i class="lg cam-offline"></i>Offline</span><span><i class="lg cam-unknown"></i>Not started</span></div>
+    <div class="map-legend-row muted small">Cameras are <b>illustrative demo placements</b> (stored coordinates), not real CCTV installations.</div>`;
 }
 
 export class LiveMap {

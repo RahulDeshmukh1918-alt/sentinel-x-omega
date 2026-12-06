@@ -144,3 +144,17 @@ def test_old_database_gets_new_camera_columns(tmp_path):
     assert con.execute("SELECT name, is_demo FROM cameras").fetchall() == [("Old cam", 0)]
     con.close()
     connection.get_engine().dispose()
+
+
+def test_map_config_is_osm_without_a_key_and_google_with_one(client, settings):
+    res = client.get(f"{API}/map-config")                       # public, like /health
+    assert res.status_code == 200
+    assert res.json()["provider"] == "osm" and res.json()["google_maps_api_key"] is None
+    assert res.json()["default_center"]["lat"] == pytest.approx(18.5204, abs=0.01)     # Pune
+    from backend.app.api.deps import get_app_settings
+    client.app.dependency_overrides[get_app_settings] = lambda: settings.model_copy(update={"google_maps_api_key": " browser-key "})
+    try:
+        body = client.get(f"{API}/map-config").json()
+    finally:
+        client.app.dependency_overrides.pop(get_app_settings, None)
+    assert body["provider"] == "google" and body["google_maps_api_key"] == "browser-key"

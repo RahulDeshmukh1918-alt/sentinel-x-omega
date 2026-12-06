@@ -28,3 +28,12 @@ def health(settings: Settings = Depends(get_app_settings),
         "active_jobs": sum(1 for j in jobs.list() if j.is_active),
         "time": datetime.now(timezone.utc).isoformat(),
     }
+
+
+@router.get("/map-config", summary="Map provider configuration for the dashboard (public)")
+def map_config(settings: Settings = Depends(get_app_settings)) -> dict:
+    """Which map the dashboard should use. A Google Maps *browser* key is meant to be public (it is restricted by HTTP
+    referrer in Google Cloud), so returning it here is the normal pattern; an empty key means OpenStreetMap."""
+    key = settings.google_maps_api_key.strip()
+    return {"provider": "google" if key else "osm", "google_maps_api_key": key or None,
+            "default_center": {"lat": 18.5204, "lng": 73.8567, "zoom": 11}}

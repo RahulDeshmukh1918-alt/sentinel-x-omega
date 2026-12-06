@@ -196,6 +196,32 @@ after **Show illustrative demo data**, does the page show a fixed demo set label
 tracking log, *Auto-track new*, *Track on map*, Acknowledge via `PATCH /api/v1/incidents/{id}`); open it from
 the Overview or at `/incident-map.html` while signed in (it reuses the dashboard session token).
 
+### Google Maps setup (optional)
+
+The dashboard's Overview map can use the **Google Maps JavaScript API** (roadmap and satellite views, dark roadmap
+style, camera and incident markers, info panels with video / View Camera / Acknowledge / Resolve, toolbar: Roadmap,
+Satellite, Fit cameras, Active incidents, Pune, Focus selected, show/hide cameras and incidents, camera-status
+filter; the hazard and severity filters above the map apply to it too). Without a key the dashboard uses the
+OpenStreetMap map and says so on the map; nothing imitates Google Maps.
+
+1. In [Google Cloud Console](https://console.cloud.google.com/) create or choose a project and **enable billing**
+   (Maps usage requires a billing account; Google gives a monthly free credit, check current pricing).
+2. **APIs & Services → Library → "Maps JavaScript API" → Enable.**
+3. **APIs & Services → Credentials → Create credentials → API key.**
+4. Restrict the key: *Application restrictions* = **Websites (HTTP referrers)**, e.g. `http://localhost:8000/*`,
+   `http://localhost:8010/*` and your production origin; *API restrictions* = **Maps JavaScript API** only.
+5. Put it in your local `.env` (git-ignored; never commit it): `GOOGLE_MAPS_API_KEY=your-key`, then restart the server.
+   This app has no Vite/build step, so there is no `VITE_` variable: the backend serves the key to the page through
+   `GET /api/v1/map-config`. A browser key is public by design, which is why step 4 matters.
+
+If the key is wrong, restricted for another site, the API is not enabled or billing is off, the map area shows
+Google's reason and falls back to OpenStreetMap. Marker coordinates always come from the backend (cameras table).
+
+**Status of this integration:** verified without a key (the configuration message and the OpenStreetMap fallback)
+and with a stand-in for `google.maps` that checks this app's own wiring (markers at stored coordinates, panels,
+acknowledge/resolve, filters, toolbar, refresh, auth-failure fallback). It has **not** been run against real Google Maps
+(no key was available), so check the roads, satellite view and dark style with your key before relying on it.
+
 ### Seven-camera smart-city demo
 
 `python scripts/setup/seed_demo.py` (idempotent; the dashboard's **Start Multi-Hazard Demo** does the same) creates

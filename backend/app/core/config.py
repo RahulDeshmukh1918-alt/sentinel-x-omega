@@ -82,6 +82,9 @@ class Settings(BaseModel):
     log_level: str = "INFO"
     cors_origins: list[str] = Field(default_factory=lambda: ["http://localhost:8000", "http://127.0.0.1:8000"])
     serve_frontend: bool = True
+    # Google Maps JavaScript API browser key (optional). Restrict it by HTTP referrer in Google Cloud; it is sent to the
+    # browser by GET /api/v1/map-config, so never put a server-side/unrestricted key here. Empty = OpenStreetMap map.
+    google_maps_api_key: str = ""
     auto_create_tables: bool = True
 
     # --- database --------------------------------------------------------
