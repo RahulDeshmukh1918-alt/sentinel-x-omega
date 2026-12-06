@@ -116,7 +116,7 @@ sentinel-x-omega/
 │   ├── services/             # risk, response, incident, alert, audit agents; pipeline; jobs
 │   ├── ai/                   # video_source, preprocessor, detector, postprocessor
 │   └── database/connection.py
-├── frontend/                 # index.html, css/, js/ (app, api, dashboard helpers), pages/ (one module per page)
+├── frontend/                 # index.html, incident-map.html (standalone), css/ (styles, glass), js/ (app, api, dashboard, ui, demo-data), pages/
 ├── ml/                       # training/, evaluation/, models/ (weights, git-ignored)
 ├── data/                     # sample_videos/, test_data/, uploads/ (contents git-ignored)
 ├── docs/                     # architecture/, api/, database/, testing/
@@ -166,6 +166,16 @@ Operator/viewer accounts: `create_admin.py --role OPERATOR` / `--role VIEWER`.
 The dashboard is served by the backend — open **http://localhost:8000/** and sign in.
 No build step is needed. To host it separately (e.g. `python -m http.server 5500` inside
 `frontend/`), add that origin to `CORS_ORIGINS` and set the API URL on the Settings page.
+
+Look and feel: a dark glassmorphism skin (`frontend/css/glass.css`; fonts fall back to system fonts
+unless Space Grotesk / Inter are installed). The sidebar groups pages into Monitor, Manage and System.
+**Overview** (*Situation overview*) shows live API figures when the backend answers and falls back to
+clearly labelled illustrative demo data (`DEMO DATA · simulated live feed`) when it does not; the
+**Show illustrative demo data** button forces that view. The *Incidents by hour* chart is always
+illustrative (there is no hourly endpoint), and the live-monitoring picture is a synthetic drawing.
+`frontend/incident-map.html` is a standalone tracking map (Leaflet, OpenStreetMap tiles, 5 s polling,
+tracking log, *Auto-track new*, *Track on map*, Acknowledge via `PATCH /api/v1/incidents/{id}`); open it from
+the Overview or at `/incident-map.html` while signed in (it reuses the dashboard session token).
 
 Pages (layout follows the design-review deck): Overview · Live Monitoring · Incidents ·
 Incident detail · Alerts (alert desk) · Cameras (camera network) · Response (response guide) ·
@@ -306,7 +316,7 @@ parameters, not validated predictions**. To train a real model see [ml/README.md
 2. Use the **All hazards / Fire / Road accident** filter on the incident queue. The same choice
    applies on **Alerts** and the **Incident Map** (it is remembered in the browser). Filtering only
    changes what is shown.
-3. **Incident Map** (sidebar → System): a full-height street map (OpenStreetMap; needs internet for
+3. **Incident Map** (sidebar → Manage → *Locations*): a full-height street map (OpenStreetMap; needs internet for
    the tiles) with a side panel.
    * **Active** view: each active incident at its camera's location — fire or car icon, colour =
      severity, incident id (`INC-00001`) above the pin; uploads without a camera are drawn dashed
