@@ -1,7 +1,8 @@
 // Shared Leaflet map for the dashboard: OpenStreetMap tiles, hazard-specific incident pins (colour = severity),
 // camera pins, a legend, and in-place updates so the map never has to be rebuilt when data changes.
 // Everything drawn comes from the API data passed to update(); nothing is hardcoded here.
-import { camCode, escapeHtml, hazardIcon, incId, label, relTime, fmtPct, SEV_RANK, ACTIVE } from "./dashboard.js";
+import { api } from "./api.js";
+import { camCode, escapeHtml, hazardIcon, html, incId, label, relTime, fmtPct, SEV_RANK, ACTIVE, HAZARDS, SEVERITIES, modalForm, options, toast, errorToast } from "./dashboard.js";
 
 const TILE_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
 const SAT_URL = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
@@ -137,4 +138,23 @@ export class LiveMap {
     const m = this.map; this.map = null; m.stop();
     if (m._animatingZoom) m.once("zoomend", () => m.remove()); else m.remove();
   }
+}
+
+/** "Report incident" dialog for the map pages. Creates a manual incident (POST /incidents, source MANUAL) and returns it, or null. */
+export async function reportIncidentDialog({ locationId = null, cameraId = null } = {}) {
+  const [locs, cams] = await Promise.all([api.locations().catch(() => []), api.cameras().catch(() => [])]);
+  const data = await modalForm("Report incident", html`
+    <div class="banner info"><div>Manual report, stored with source <b>MANUAL</b>. It is placed on the map at the chosen location or at the camera's location.</div></div>
+    <div class="field"><label>Hazard</label><select name="incident_type">${options(HAZARDS, "FIRE")}</select></div>
+    <div class="field"><label>Severity</label><select name="severity">${options(SEVERITIES.slice().reverse(), "HIGH")}</select></div>
+    <div class="field"><label>Location</label><select name="location_id" required><option value="">Choose location…</option>${locs.map((l) => html`<option value="${l.id}" ${l.id === locationId ? "selected" : ""}>${l.name}${l.latitude === null ? " (no coordinates)" : ""}</option>`)}</select></div>
+    <div class="field"><label>Camera (optional)</label><select name="camera_id"><option value="">— none —</option>${cams.map((c) => html`<option value="${c.id}" ${c.id === cameraId ? "selected" : ""}>${camCode(c.id)} · ${c.name}</option>`)}</select></div>
+    <div class="field"><label>Description</label><textarea name="description" maxlength="2000"></textarea></div>`, "Create incident");
+  if (!data) return null;
+  try {
+    const inc = await api.reportIncident({ incident_type: data.incident_type, severity: data.severity, location_id: Number(data.location_id),
+      camera_id: data.camera_id ? Number(data.camera_id) : null, description: data.description || null });
+    toast(`${incId(inc.id)} reported and placed on the map`, "success");
+    return inc;
+  } catch (err) { errorToast(err); return null; }
 }

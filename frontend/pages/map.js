@@ -6,7 +6,7 @@
 //                 coloured by the worst severity seen there (all statuses, so resolved ones count too).
 // Clicking a pin, camera or hotspot shows it in the side panel without leaving the map. Everything comes
 // from the API and refreshes every 5 s. Street tiles need internet; markers are placed by stored coordinates.
-import { addBaseLayers } from "../js/mapkit.js";
+import { addBaseLayers, reportIncidentDialog } from "../js/mapkit.js";
 import { api, session } from "../js/api.js";
 import {
   $, ACTIVE, FILTER_HAZARDS, bindHazardFilter, bySeverityThenTime, camCode, errorToast, escapeHtml, fmtPct, fmtTime,
@@ -89,6 +89,7 @@ export async function render(root, { param }) {
   mount(root, html`<section class="card map-card"><div class="card-head map-head"><div><h2>Incident map</h2>
         <div class="muted small" id="map-sub">Loading…</div></div><div class="spacer"></div>
         <div class="seg" role="group" aria-label="Map view" id="map-view">${VIEWS.map(([v, t]) => html`<button type="button" data-view="${v}" aria-pressed="${st.view === v}">${t}</button>`)}</div>
+        ${session.hasRole("OPERATOR") ? html`<button type="button" class="btn primary sm" id="report-inc">+ Report incident</button>` : ""}
         <label class="check"><input type="checkbox" id="map-cams" ${st.showCams ? "checked" : ""}> Cameras</label>
         ${hazardFilterControl()}</div>
       <div class="mapfilters" role="group" aria-label="Map filters">
@@ -456,6 +457,11 @@ export async function render(root, { param }) {
         if (b.dataset.stop) { await api.stopDetection(b.dataset.stop); toast("Stop requested", "info"); }
       } catch (err) { errorToast(err); }
       return reload();
+    }
+    if (t.closest("#report-inc")) {
+      const inc = await reportIncidentDialog({ locationId: null });
+      if (inc) { st.view = "active"; st.f.status = "ACTIVE"; st.sel = inc.id; await reload(); }
+      return;
     }
     if (t.closest("#add-loc")) {
       const d = await modalForm("Add location", html`

@@ -4,7 +4,7 @@ import {
   fmtTime, hazardIcon, hbars, html, incId, label, mount, options, raw, relTime, severityBadge, sourceName, statusBadge, toast, riskMeter,
 } from "../js/dashboard.js";
 import { DEMO_CAMERAS, DEMO_HAZARD_MIX, DEMO_INCIDENTS, DEMO_LABEL, DEMO_LOCATIONS } from "../js/demo-data.js";
-import { LiveMap, camState, isResolved, legendHtml, provenance } from "../js/mapkit.js";
+import { LiveMap, camState, isResolved, legendHtml, provenance, reportIncidentDialog } from "../js/mapkit.js";
 import { bySeverity, icon, statusPill, statusText } from "../js/ui.js";
 
 export function incidentRows(items, { compact = false } = {}) {
@@ -96,7 +96,7 @@ export async function render(root, ctx = {}) {
     <div class="row-main">
       <section class="glass panel mapcard" aria-label="Live incident map">
         <header class="panel-head"><div><h2>Live incident map</h2><div class="panel-sub" id="map-sub">Loading…</div></div><div class="spacer"></div>
-          <a class="link-btn" href="#/map">Full-page map →</a></header>
+          ${canOperate ? html`<button type="button" class="abtn go sm" id="report-inc">+ Report incident</button>` : ""}<a class="link-btn" href="#/map">Full-page map →</a></header>
         <div class="mapfilters" role="group" aria-label="Map filters">
           <label>Hazard<select id="f-hazard"><option value="">All hazards</option>${HAZARDS.map((h) => html`<option value="${h}">${label(h)}</option>`)}</select></label>
           <label>Severity<select id="f-severity"><option value="">All severities</option>${SEVERITIES.slice().reverse().map((x) => html`<option value="${x}">${label(x)}</option>`)}</select></label>
@@ -326,6 +326,12 @@ export async function render(root, ctx = {}) {
     const al = t.closest("[data-ack-alert]");
     if (al) { al.disabled = true; try { await api.acknowledge(al.dataset.ackAlert); toast("Alert acknowledged", "success"); await refresh(); if (ctx.refreshSummary) ctx.refreshSummary(); } catch (err) { errorToast(err); al.disabled = false; } return; }
     const dd = t.closest("[data-demo-detail]"); if (dd) { e.preventDefault(); toast("Demo incident: there is no detail page. Use live data to open real incidents.", "info"); return; }
+    if (t.closest("#report-inc")) {
+      if (st.d.source !== "live") { toast("Reporting needs the live backend; it is unavailable in demo mode.", "info"); return; }
+      const inc = await reportIncidentDialog({});
+      if (inc) { st.f.status = "ACTIVE"; $("#f-status", root).value = "ACTIVE"; await refresh(); select(inc.id, true); if (ctx.refreshSummary) ctx.refreshSummary(); }
+      return;
+    }
     if (t.closest("#toggle-demo")) { st.forceDemo = !st.forceDemo; localStorage.setItem(DEMO_KEY, st.forceDemo ? "1" : "0"); st.sigs = {}; st.seen = null; st.selected = null; await refresh(); }
   };
   const onFilter = (e) => { const m = { "f-hazard": "hazard", "f-severity": "severity", "f-status": "status", "f-camera": "camera" }[e.target.id]; if (m) { st.f[m] = e.target.value; renderAll(); } };

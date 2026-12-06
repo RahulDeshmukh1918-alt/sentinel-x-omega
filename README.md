@@ -181,6 +181,8 @@ no WebSocket/SSE) by updating panels in place, so the map is never rebuilt:
 - **Current Active Incident**: the most recent active incident with camera, confidence, time, evidence frame
   and *View on Map*, *View Details*, *Acknowledge*, *Mark Resolved* (saved with `PATCH /api/v1/incidents/{id}`),
   or "No active incidents detected." when there is none;
+- **+ Report incident** (operators) on the Overview map and the Map page: choose hazard, severity, location and
+  optional camera; it is stored as a MANUAL incident (`POST /api/v1/incidents`) and appears on the map at once;
 - camera monitoring tiles, recent incidents, unacknowledged alerts and analytics (by hazard, by severity,
   14-day trend, per-camera activity). A new incident adds its marker, updates counts and panels, raises a
   toast and highlights its camera.
