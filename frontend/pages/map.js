@@ -177,7 +177,7 @@ export async function render(root, { param }) {
       L.marker(at, {
         icon: L.divIcon({ className: "", iconSize: [12, 12], iconAnchor: [6, 6], html: `<div class="loc-pin" data-loc="${l.id}"></div>` }),
         keyboard: false, title: l.name, zIndexOffset: -200,
-      }).bindTooltip(escapeHtml(l.name), { direction: "bottom", offset: [0, 8], className: "loc-label", permanent: true })
+      }).bindTooltip(escapeHtml(l.name), { direction: "bottom", offset: [0, 8], className: "loc-label" })
         .on("click", () => select({ kind: "location", id: l.id }))
         .addTo(st.locLayer);
 

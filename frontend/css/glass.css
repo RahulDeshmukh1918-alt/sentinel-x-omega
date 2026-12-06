@@ -430,7 +430,7 @@ body { background: radial-gradient(1200px 600px at 20% -10%, #10151d, transparen
 .mapfilters label { display: flex; flex-direction: column; gap: 3px; font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.08em; }
 .mapfilters select { min-height: 40px; min-width: 150px; }
 .mapbox { position: relative; border-radius: 12px; overflow: hidden; border: 1px solid var(--border); }
-.dmap-host { height: 440px; background: #0a1222; }
+.dmap-host { height: 560px; background: #0a1222; }
 .map-note { position: absolute; left: 10px; right: 10px; bottom: 10px; z-index: 500; padding: 8px 12px; border-radius: 10px; font-size: 12.5px; background: rgba(8, 14, 28, 0.92); border: 1px solid var(--border-strong); }
 .map-legend2 { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--text-dim); }
 .map-legend-row { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; }
@@ -600,3 +600,8 @@ html, body { overflow-x: hidden; }
 .gm-pop .gm-actions button:disabled { opacity: 0.45; cursor: not-allowed; }
 .map-fail { height: 100%; min-height: 200px; display: flex; flex-direction: column; gap: 6px; align-items: center; justify-content: center; text-align: center; padding: 20px; color: var(--text, #e6edf7); background: #0a1222; }
 .map-fail b { color: #ff9f1c; } .map-fail span { max-width: 520px; font-size: 13px; opacity: 0.85; }
+
+/* Declutter the maps: location names and incident IDs show on hover/focus/click (popups), never permanently. */
+.leaflet-host .inc-tag { display: none; }
+.leaflet-host .inc-pin:hover .inc-tag, .leaflet-host .inc-pin.focus .inc-tag { display: block; }
+.mapbox .map-note { top: auto; bottom: 28px; left: 10px; right: auto; max-width: min(520px, calc(100% - 80px)); font-size: 12px; padding: 6px 10px; }

@@ -132,7 +132,7 @@ export class LiveMap {
     for (const l of located) {
       const at = [l.latitude, l.longitude];
       L.marker(at, { icon: L.divIcon({ className: "", iconSize: [12, 12], iconAnchor: [6, 6], html: '<div class="loc-pin"></div>' }), keyboard: false, title: l.name, zIndexOffset: -200 })
-        .bindTooltip(escapeHtml(l.name), { direction: "bottom", offset: [0, 8], className: "loc-label", permanent: true }).addTo(this.locLayer);
+        .bindTooltip(escapeHtml(l.name), { direction: "bottom", offset: [0, 8], className: "loc-label" }).addTo(this.locLayer);
       const cams = cameras.filter((c) => c.location_id === l.id);
       cams.forEach((c, k) => {
         const a = Math.PI / 2 + (Math.PI * (k + 1)) / (cams.length + 1);
