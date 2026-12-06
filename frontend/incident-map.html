@@ -123,16 +123,41 @@ dt { color: var(--text-dim); } dd { margin: 0; min-width: 0; overflow-wrap: anyw
 #auth label { font-size: 12.5px; color: var(--text-dim); display: block; margin-bottom: 3px; }
 #auth input { width: 100%; min-height: 44px; border-radius: 12px; padding: 0 12px; background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.24); }
 
-/* map markers */
-.mk { position: relative; display: grid; place-items: center; width: 34px; height: 34px; }
-.mk .dot { width: 30px; height: 30px; border-radius: 50%; background: var(--c); color: #1a0508; border: 3px solid #fff; display: grid; place-items: center; box-shadow: 0 4px 14px rgba(0,0,0,.6); }
-.mk.sel .dot { border-color: #8bd8ff; box-shadow: 0 0 0 5px rgba(56,189,248,.4), 0 4px 14px rgba(0,0,0,.6); }
-.mk.ack .dot { opacity: .78; }
-.mk.med .dot { width: 26px; height: 26px; border-width: 2px; }
-.mk.pulse::before { content: ""; position: absolute; inset: -2px; border-radius: 50%; background: var(--c); opacity: .55; animation: ping 1.7s ease-out infinite; }
-@keyframes ping { 0% { transform: scale(.7); opacity: .6; } 100% { transform: scale(2.3); opacity: 0; } }
-.cam { width: 28px; height: 28px; border-radius: 9px; background: rgba(40,48,66,.96); border: 2px solid #8794ad; color: #dbe3f1; display: grid; place-items: center; box-shadow: 0 3px 10px rgba(0,0,0,.55); }
-.cam.off { opacity: .45; border-style: dashed; }
+/* technical map markers: hex target with reticle brackets, orbit ring, radar sweep for hot incidents */
+.mk { position: relative; width: 60px; height: 60px; color: var(--c); cursor: pointer; }
+.mk svg.hx { position: absolute; inset: 0; width: 60px; height: 60px; overflow: visible; }
+.mk .orbit { fill: none; stroke: var(--c); stroke-width: 1.2; stroke-dasharray: 2 6; opacity: .75; transform-origin: 30px 30px; }
+.mk .hex { fill: color-mix(in srgb, var(--c) 22%, #07101f); stroke: var(--c); stroke-width: 2; filter: drop-shadow(0 0 7px var(--c)); }
+.mk .hex2 { fill: var(--c); opacity: .95; }
+.mk .brk { fill: none; stroke: #e8f1ff; stroke-width: 2; stroke-linecap: square; opacity: .8; }
+.mk .glyph { position: absolute; inset: 0; display: grid; place-items: center; color: #0a0608; }
+.mk.med svg.hx, .mk.med .glyph { transform: scale(.8); }
+.mk.ack .hex2 { opacity: .5; } .mk.ack .glyph { color: #e8f1ff; }
+.mk.pulse .orbit { animation: spin 9s linear infinite; }
+.mk.pulse::before { content: ""; position: absolute; inset: 6px; border-radius: 50%; border: 2px solid var(--c); opacity: .6; animation: ping 1.9s ease-out infinite; }
+.mk.pulse::after { content: ""; position: absolute; inset: -4px; border-radius: 50%; background: conic-gradient(from 0deg, transparent 0 290deg, color-mix(in srgb, var(--c) 55%, transparent) 360deg); -webkit-mask: radial-gradient(circle, transparent 58%, #000 60%); mask: radial-gradient(circle, transparent 58%, #000 60%); animation: spin 2.6s linear infinite; }
+.mk.sel .brk { stroke: #8bd8ff; stroke-width: 2.6; }
+.mk.sel .hex { stroke: #8bd8ff; }
+.mk.sel i.xh { position: absolute; background: #8bd8ff; opacity: .85; }
+.mk.sel i.xh.a { left: -26px; right: 62px; top: 29.5px; height: 1px; } .mk.sel i.xh.b { left: 62px; right: -26px; top: 29.5px; height: 1px; }
+.mk.sel i.xh.c { top: -26px; bottom: 62px; left: 29.5px; width: 1px; } .mk.sel i.xh.d { top: 62px; bottom: -26px; left: 29.5px; width: 1px; }
+.mk i.xh { display: none; } .mk.sel i.xh { display: block; }
+@keyframes ping { 0% { transform: scale(.7); opacity: .65; } 100% { transform: scale(2.2); opacity: 0; } }
+@keyframes spin { to { transform: rotate(360deg); } }
+.cam { position: relative; width: 30px; height: 30px; }
+.cam .fov { position: absolute; left: -25px; top: -25px; width: 80px; height: 80px; pointer-events: none; }
+.cam .fov path { fill: rgba(56,189,248,.16); stroke: rgba(56,189,248,.55); stroke-width: 1; stroke-dasharray: 3 3; }
+.cam.nofov .fov { display: none; }
+.cam .body { position: absolute; inset: 1px; border: 2px solid #8ea2c4; background: rgba(10,18,34,.96); color: #cfe0ff; border-radius: 7px; transform: rotate(45deg); display: grid; place-items: center; box-shadow: 0 0 10px rgba(56,189,248,.35); }
+.cam .body svg { transform: rotate(-45deg); }
+.cam.off { opacity: .5; } .cam.off .body { border-style: dashed; box-shadow: none; } .cam.off .fov { display: none; }
+#grid { position: fixed; inset: 0; z-index: 2; pointer-events: none; background-image: linear-gradient(rgba(56,189,248,.045) 1px, transparent 1px), linear-gradient(90deg, rgba(56,189,248,.045) 1px, transparent 1px), radial-gradient(ellipse at center, transparent 55%, rgba(5,9,17,.55) 100%); background-size: 80px 80px, 80px 80px, 100% 100%; }
+#hud { position: fixed; z-index: 500; left: 16px; bottom: 16px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 10px 8px 14px; font: 600 12px ui-monospace, "Cascadia Mono", Consolas, monospace; color: var(--text-dim); max-width: calc(100vw - 460px); }
+#hud b { color: #8bd8ff; font-weight: 700; margin-right: 4px; }
+#hud .ro { white-space: nowrap; }
+#hud .ro span { color: var(--text); margin-right: 8px; }
+.lyr { min-height: 44px; padding: 0 12px; border-radius: 12px; background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.2); color: var(--text-dim); cursor: pointer; font: 600 12px var(--font); }
+.lyr[aria-pressed="true"] { background: rgba(56,189,248,.2); border-color: rgba(56,189,248,.7); color: #fff; }
 .leaflet-div-icon { background: none !important; border: 0 !important; }
 
 @media (max-width: 900px) {
@@ -146,6 +171,14 @@ dt { color: var(--text-dim); } dd { margin: 0; min-width: 0; overflow-wrap: anyw
 <body>
 <div class="orbs" aria-hidden="true"><i class="o1"></i><i class="o2"></i><i class="o3"></i><i class="o4"></i></div>
 <div id="map" role="application" aria-label="Incident map of Pune with incident and camera markers"></div>
+
+<div id="grid" aria-hidden="true"></div>
+<div id="hud" class="glass-lite" role="group" aria-label="Map readout and layers">
+  <span class="ro"><b>LAT</b><span id="h-lat">18.5204° N</span> <b>LON</b><span id="h-lon">73.8567° E</span> <b>Z</b><span id="h-z">12</span></span>
+  <button type="button" class="lyr" data-l="cam" aria-pressed="true">Cameras</button>
+  <button type="button" class="lyr" data-l="cov" aria-pressed="true">Coverage rings</button>
+  <button type="button" class="lyr" data-l="fov" aria-pressed="true" title="Decorative cone: camera heading is not stored or measured">Camera FOV (illustrative)</button>
+</div>
 
 <div id="strip">
   <div class="glass brand"><span class="logo" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-7.7 8.9a1 1 0 01-.6 0C7.5 20.5 4 18 4 13V6a1 1 0 011-1c2 0 4.5-1.2 6.2-2.7a1.2 1.2 0 011.6 0C14.5 3.8 17 5 19 5a1 1 0 011 1z"/><path d="M9 12l2 2 4-4"/></svg></span>
@@ -302,6 +335,8 @@ const S = {
 };
 let map, incLayer, camLayer;
 const markers = new Map();
+const LAYERS = { cam: true, cov: true, fov: true };
+const covLayer = { g: null };
 
 /* ============================== map ============================== */
 function initMap() {
@@ -310,7 +345,10 @@ function initMap() {
     maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> contributors',
   }).addTo(map);
   camLayer = L.layerGroup().addTo(map);
+  covLayer.g = L.layerGroup().addTo(map);
   incLayer = L.layerGroup().addTo(map);
+  map.on('mousemove', (e) => hud(e.latlng));
+  map.on('zoomend moveend', () => hud(map.getCenter()));
   map.on("dragstart", () => { if (S.tracking !== null) { S.tracking = null; renderDetail(); addLog("info", "Tracking stopped (map moved by hand)"); } });
 }
 const locById = (id) => S.locations.find((l) => l.id === id);
@@ -336,25 +374,35 @@ function placed(incidents) {
 function tipFor(inc) {
   return h("div", null, h("b", { text: incCode(inc) + " · " + hz(inc.incident_type) }), h("div", { text: inc.severity + " · " + (STATUS[inc.status] || inc.status) }), h("div", { text: inc.location_name || "Unknown location" }));
 }
+const dm = (v, pos, neg) => Math.abs(v).toFixed(4) + "° " + (v >= 0 ? pos : neg);
+function hud(ll) { $("#h-lat").textContent = dm(ll.lat, "N", "S"); $("#h-lon").textContent = dm(ll.lng, "E", "W"); $("#h-z").textContent = String(map.getZoom()); }
+const HEX = '<svg class="hx" viewBox="0 0 60 60" aria-hidden="true"><circle class="orbit" cx="30" cy="30" r="27"/><polygon class="hex" points="30,9 48,19.5 48,40.5 30,51 12,40.5 12,19.5"/><polygon class="hex2" points="30,16 42,23 42,37 30,44 18,37 18,23"/><path class="brk" d="M5 15V5h10M45 5h10v10M55 45v10H45M15 55H5V45"/></svg>';
+/** Technical incident marker (all content is static markup; no API text goes into it). */
+function incidentIcon(inc, hot) {
+  const cls = "mk s-" + inc.severity + (hot ? " pulse" : "") + (inc.status !== "OPEN" ? " ack" : "") + (inc.severity === "MEDIUM" || inc.severity === "LOW" ? " med" : "") + (S.selected === inc.id ? " sel" : "");
+  return L.divIcon({ className: "", html: '<div class="' + cls + '">' + HEX + '<span class="glyph">' + svg(inc.incident_type, 18) + '</span><i class="xh a"></i><i class="xh b"></i><i class="xh c"></i><i class="xh d"></i></div>', iconSize: [60, 60], iconAnchor: [30, 30] });
+}
 function drawMarkers() {
-  incLayer.clearLayers(); camLayer.clearLayers(); markers.clear();
-  for (const c of S.cameras) {
+  incLayer.clearLayers(); camLayer.clearLayers(); covLayer.g.clearLayers(); markers.clear();
+  if (LAYERS.cam) for (const c of S.cameras) {
     const loc = locById(c.location_id);
     if (!loc || loc.latitude === null || loc.latitude === undefined) continue;
     const off = c.status === "OFFLINE" || c.status === "ERROR";
-    const icon = L.divIcon({ className: "", html: '<div class="cam' + (off ? " off" : "") + '">' + svg("CAMERA", 16) + "</div>", iconSize: [28, 28], iconAnchor: [-6, 14] });
+    const ang = (Math.abs(c.id) * 67) % 360;                       // decorative heading only (not stored data)
+    const fov = '<svg class="fov" viewBox="0 0 80 80" style="transform:rotate(' + ang + 'deg)" aria-hidden="true"><path d="M40 40 L14 6 A44 44 0 0 1 66 6 Z"/></svg>';
+    const icon = L.divIcon({ className: "", html: '<div class="cam' + (off ? " off" : "") + (LAYERS.fov ? "" : " nofov") + '">' + fov + '<span class="body">' + svg("CAMERA", 14) + "</span></div>", iconSize: [30, 30], iconAnchor: [-12, 34] });
     const m = L.marker([loc.latitude, loc.longitude], { icon, keyboard: false, zIndexOffset: -500, alt: "Camera " + camCode(c.id) }).addTo(camLayer);
     m.bindTooltip(h("div", null, h("b", { text: camCode(c.id) + " · " + c.name }), h("div", { text: off ? "OFFLINE" : S.mode === "demo" ? "SIMULATED" : (c.status === "UNKNOWN" ? "Not started" : "ONLINE") })), { direction: "top" });
   }
   const act = sortIncidents(S.incidents.filter((i) => ACTIVE.indexOf(i.status) >= 0 && (S.filter === "ALL" || i.severity === S.filter)));
   const pos = placed(act);
+  const COLOR = { CRITICAL: "#ff5a66", HIGH: "#ff9f1c", MEDIUM: "#f2d230", LOW: "#5cf0cb" };
   for (const inc of act) {
     const ll = pos.get(inc.id); if (!ll) continue;
     const hot = (inc.severity === "CRITICAL" || inc.severity === "HIGH") && inc.status === "OPEN";
-    const cls = "mk s-" + inc.severity + (hot ? " pulse" : "") + (inc.status !== "OPEN" ? " ack" : "") + (inc.severity === "MEDIUM" || inc.severity === "LOW" ? " med" : "") + (S.selected === inc.id ? " sel" : "");
-    const icon = L.divIcon({ className: "", html: '<div class="' + cls + '"><span class="dot">' + svg(inc.incident_type, 15) + "</span></div>", iconSize: [34, 34], iconAnchor: [17, 17] });
-    const m = L.marker(ll, { icon, zIndexOffset: SEV_RANK[inc.severity] * 100, alt: incCode(inc) + " " + inc.severity + " " + hz(inc.incident_type), keyboard: true }).addTo(incLayer);
-    m.bindTooltip(tipFor(inc), { direction: "top", offset: [0, -14] });
+    if (LAYERS.cov && (inc.severity === "CRITICAL" || inc.severity === "HIGH")) L.circle(ll, { radius: inc.severity === "CRITICAL" ? 420 : 280, color: COLOR[inc.severity], weight: 1.5, dashArray: "5 7", fillColor: COLOR[inc.severity], fillOpacity: 0.07, interactive: false }).addTo(covLayer.g);
+    const m = L.marker(ll, { icon: incidentIcon(inc, hot), zIndexOffset: SEV_RANK[inc.severity] * 100, alt: incCode(inc) + " " + inc.severity + " " + hz(inc.incident_type), keyboard: true }).addTo(incLayer);
+    m.bindTooltip(tipFor(inc), { direction: "top", offset: [0, -22] });
     m.on("click", () => select(inc.id, false));
     markers.set(inc.id, m);
   }
@@ -434,7 +482,7 @@ function renderAll() { renderStrip(); renderChips(); renderList(); renderDetail(
 function addLog(kind, text) { S.log.unshift({ kind, text, at: new Date() }); S.log = S.log.slice(0, 50); renderLog(); }
 function toast(msg, tone) {
   let box = $("#toasts");
-  if (!box) { box = h("div", { id: "toasts", role: "status", style: "position:fixed;z-index:900;left:16px;bottom:44px;display:flex;flex-direction:column;gap:8px;max-width:360px" }); document.body.append(box); }
+  if (!box) { box = h("div", { id: "toasts", role: "status", style: "position:fixed;z-index:900;left:16px;bottom:92px;display:flex;flex-direction:column;gap:8px;max-width:360px" }); document.body.append(box); }
   const t = h("div", { class: "glass-lite", style: "padding:10px 14px;border-left:4px solid " + (tone === "error" ? "var(--critical)" : "var(--ok)"), text: msg });
   box.append(t); setTimeout(() => t.remove(), 5200);
 }
@@ -537,6 +585,9 @@ function startTimer() { clearInterval(S.timer); S.timer = setInterval(() => { if
 function boot() {
   initMap();
   $("#auto").addEventListener("change", (e) => { S.auto = e.target.checked; addLog("info", "Auto-track new " + (S.auto ? "on" : "off")); });
+  document.querySelectorAll(".lyr").forEach((b) => b.addEventListener("click", () => {
+    const k = b.dataset.l; LAYERS[k] = !LAYERS[k]; b.setAttribute("aria-pressed", LAYERS[k] ? "true" : "false"); drawMarkers();
+  }));
   $("#auth").addEventListener("submit", signIn);
   $("#use-demo").addEventListener("click", () => goDemo("You chose illustrative demo data."));
   setInterval(() => { $("#clock").textContent = hhmmss(new Date()); }, 1000);

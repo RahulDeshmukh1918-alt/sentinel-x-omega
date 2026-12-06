@@ -7,7 +7,7 @@ import {
   DEMO_BY_HOUR, DEMO_CAMERAS, DEMO_HAZARD_MIX, DEMO_INCIDENTS, DEMO_KPI, DEMO_LABEL, DEMO_LOCATIONS, DEMO_PINS, DEMO_SIDEBAR_COUNTS,
 } from "../js/demo-data.js";
 import {
-  auditTimeline, bySeverity, cameraCard, filterChip, glassPanel, icon, incidentRow, kpiCard, mapMarker, statusPill, statusText,
+  auditTimeline, bySeverity, cameraCard, filterChip, glassPanel, icon, incidentRow, kpiCard, mapMarker, ringGauge, shareBar, sparkline, statusPill, statusText,
 } from "../js/ui.js";
 
 export function incidentRows(items, { compact = false } = {}) {
@@ -86,8 +86,9 @@ function mapSection(model) {
   // clamp into the visible area; a pin close to an earlier one gets its label underneath so labels do not collide
   const placedPins = [];
   pts.forEach((p) => {
-    const x = Math.min(92, Math.max(8, pr.x(p.lon))), y = Math.min(78, Math.max(12, pr.y(p.lat)));
+    const x = Math.min(92, Math.max(8, pr.x(p.lon))), y = Math.min(78, Math.max(22, pr.y(p.lat)));
     const near = placedPins.find((q) => Math.abs(q.x - x) < 16 && Math.abs(q.y - y) < 9);
+    if (near && x >= near.x) { if (near.x > 28) near.flipLeft = true; else near.up = true; }   // left pin's label moves away from its neighbour (above it when near the panel edge)
     placedPins.push({ x: +x.toFixed(1), y: +y.toFixed(1), tone: p.tone, code: p.code, place: p.place, state: p.state, ring: p.ring,
       low: !!near && y >= near.y, up: !!near && y < near.y });
   });
@@ -96,7 +97,7 @@ function mapSection(model) {
   for (let la = Math.ceil(pr.la0 / step) * step; la < pr.la1; la += step) lines.push(`<i class="gl h" style="top:${pr.y(la).toFixed(2)}%"></i><span class="gt lat" style="top:${pr.y(la).toFixed(2)}%">${la.toFixed(2)}°N</span>`);
   return html`<div class="dmap" role="img" aria-label="Schematic map of camera locations; the list beside it gives the same information as text.">
     ${raw(lines.join(""))}
-    <svg class="river" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path d="M0 62 C 18 52, 30 70, 46 60 S 76 48, 100 56" fill="none" stroke="#2a4a7a" stroke-width="1.6" stroke-linecap="round"/></svg>
+    <i class="sweep" aria-hidden="true"></i><svg class="river" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path d="M0 62 C 18 52, 30 70, 46 60 S 76 48, 100 56" fill="none" stroke="#2a4a7a" stroke-width="1.6" stroke-linecap="round"/></svg>
     ${placedPins.map((p) => mapMarker(p))}
     <div class="north" aria-hidden="true">N${icon("navigation", 16)}</div>
     <div class="scale" style="width:${scalePct.toFixed(1)}%"><i></i>5 km</div>
@@ -128,6 +129,8 @@ export async function render(root) {
         cams: `${summary.online_cameras}`, camsTotal: summary.total_cameras,
         camsSub: offline.length ? `${offline.slice(0, 2).map((c) => camCode(c.id)).join(", ")} shown as OFFLINE` : cams.some((c) => c.status === "UNKNOWN") ? `${cams.filter((c) => c.status === "UNKNOWN").length} not started yet` : "No camera reported offline",
         ack: "n/a", ackSub: "Not measured by the backend yet",
+        trend: summary.daily.map((d) => d.count), trendTitle: "Incidents per day, last 14 days (recorded)",
+        online: summary.online_cameras, total: summary.total_cameras,
       },
       mix: Object.entries(summary.by_hazard).filter(([, n]) => n > 0).map(([k, n]) => [label(k), n]).sort((a, b) => b[1] - a[1]),
       mixTitle: "Hazard mix (recorded counts)",
@@ -142,6 +145,8 @@ export async function render(root) {
         active: DEMO_KPI.active, activeSub: `+${DEMO_KPI.plusLastHour} in the last hour`, critical: DEMO_KPI.critical, criticalSub: "Need operator review",
         cams: String(DEMO_KPI.camerasOnline), camsTotal: DEMO_KPI.camerasTotal, camsSub: "CAM-009 shown as OFFLINE",
         ack: DEMO_KPI.ack, ackSub: "Demo figure, not measured",
+        trend: [3, 4, 2, 5, 6, 4, 7], trendTitle: "Incidents per day (illustrative demo values)",
+        online: DEMO_KPI.camerasOnline, total: DEMO_KPI.camerasTotal,
       },
       mix: DEMO_HAZARD_MIX, mixTitle: "Hazard mix (demo counts)", counts: DEMO_SIDEBAR_COUNTS,
     };
@@ -199,7 +204,7 @@ export async function render(root) {
     const tabs = [["live", "Live"], ["evidence", "Evidence"], ["timeline", "Timeline"]];
     let body;
     if (st.tab === "live") body = html`<div class="cctv">${raw(sceneSvg())}
-        <span class="chip-ov glass-lite c-tl det-label">FIRE · 91% · DEMO</span><span class="chip-ov glass-lite c-tr">FRAME 1240 · 00:06:12</span>
+        <span class="chip-ov glass-lite c-tl det-label">FIRE · 91% · DEMO</span><span class="chip-ov glass-lite c-tr"><i class="recdot" aria-hidden="true"></i>REC · FRAME 1240 · 00:06:12</span>
         <span class="chip-ov glass-lite c-bl">Synthetic clip, not real footage</span><span class="chip-ov glass-lite c-br">ILLUSTRATIVE DEMO DATA</span></div>
       <div class="stat-tiles"><div class="stile"><div class="k">Frames analysed</div><div class="v">1,240</div></div>
         <div class="stile"><div class="k">Hits in window</div><div class="v">6 of 8 <small>confirmed</small></div></div>
@@ -280,9 +285,9 @@ export async function render(root) {
         ${sourceBanner(d)}
         <button type="button" class="abtn" id="toggle-demo" aria-pressed="${st.forceDemo ? "true" : "false"}">${icon("refresh", 16)}${st.forceDemo ? "Use live API data" : "Show illustrative demo data"}</button></div>
       <section class="kpis" aria-label="Key figures">
-        ${kpiCard({ iconName: "incidents", label: "Active incidents", value: k.active, sub: k.activeSub, tone: "warn" })}
-        ${kpiCard({ iconName: "alerts", label: "Critical", value: k.critical, sub: k.criticalSub, tone: "critical" })}
-        ${kpiCard({ iconName: "cameras", label: "Cameras online", value: k.cams, suffix: `/ ${k.camsTotal}`, sub: k.camsSub, tone: "ok" })}
+        ${kpiCard({ iconName: "incidents", label: "Active incidents", value: k.active, sub: k.activeSub, tone: "warn", viz: sparkline(k.trend, k.trendTitle) })}
+        ${kpiCard({ iconName: "alerts", label: "Critical", value: k.critical, sub: k.criticalSub, tone: "critical", viz: shareBar(k.critical, k.active, "linear-gradient(90deg,#ff5a66,#ff9f1c)", `${k.critical} of ${k.active} active incidents are critical`) })}
+        ${kpiCard({ iconName: "cameras", label: "Cameras online", value: k.cams, suffix: `/ ${k.camsTotal}`, sub: k.camsSub, tone: "ok", viz: ringGauge(k.total ? k.online / k.total : 0, "#4ade9b", `${k.online} of ${k.total} cameras online`) })}
         ${kpiCard({ iconName: "clock", label: "Time to acknowledge", value: k.ack, sub: k.ackSub, tone: "info" })}
       </section>
       <div class="row-mid">${panelLive(d)}${raw(panelQueue(d))}</div>
@@ -316,6 +321,9 @@ export async function render(root) {
   }
   function syncCounts() {
     const c = st.data.counts;
+    if (st.data.source === "demo") document.body.dataset.demoCounts = "1"; else delete document.body.dataset.demoCounts;
+    const bell = document.getElementById("bell-n");
+    if (bell && st.data.source === "demo") { bell.textContent = String(c.alerts); bell.classList.toggle("hidden", !c.alerts); }
     for (const [id, n] of [["incidents", c.incidents], ["alerts", c.alerts]]) {
       const el = document.getElementById(`count-${id}`);
       if (el) { el.textContent = String(n); el.classList.toggle("hidden", !n); }
@@ -400,6 +408,7 @@ export async function render(root) {
   return () => {
     clearInterval(st.timer);
     window.removeEventListener("sxsearch", onSearch);
+    delete document.body.dataset.demoCounts;
     if (st.evidenceUrl) URL.revokeObjectURL(st.evidenceUrl);
   };
 }

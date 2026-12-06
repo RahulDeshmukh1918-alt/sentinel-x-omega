@@ -58,11 +58,35 @@ export const statusPill = (text, tone = "idle", title = "") => html`<span class=
 /** Severity badge: colour plus the severity word, never colour alone. */
 export const sevBadge = (severity) => html`<span class="badge sev-${severity}">${severity}</span>`;
 
-export function kpiCard({ iconName, label: name, value, sub, tone = "info", suffix = "" }) {
+export function kpiCard({ iconName, label: name, value, sub, tone = "info", suffix = "", viz = "" }) {
   return html`<article class="glass kpi tone-${tone}"><div class="tile">${icon(iconName, 20)}</div>
     <div class="kpi-body"><div class="kpi-label">${name}</div>
     <div class="kpi-value">${value}${suffix ? html`<span class="kpi-suffix"> ${suffix}</span>` : ""}</div>
-    <div class="kpi-sub">${sub}</div></div></article>`;
+    <div class="kpi-sub">${sub}</div></div>${viz}</article>`;
+}
+
+/** Tiny area sparkline. `title` says what the numbers are (and whether they are demo values). */
+export function sparkline(values, title) {
+  const v = values.length > 1 ? values : [0, ...values, 0];
+  const max = Math.max(...v, 1), w = 96, hgt = 38;
+  const pts = v.map((n, i) => `${((i / (v.length - 1)) * w).toFixed(1)},${(hgt - 4 - (n / max) * (hgt - 10)).toFixed(1)}`);
+  const id = `sp${Math.random().toString(36).slice(2, 7)}`;
+  return raw(`<svg class="viz spark" viewBox="0 0 ${w} ${hgt}" role="img" aria-label="${String(title).replace(/"/g, "&quot;")}"><title>${String(title).replace(/[<>&]/g, "")}</title>
+    <defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#38bdf8" stop-opacity=".5"/><stop offset="1" stop-color="#38bdf8" stop-opacity="0"/></linearGradient></defs>
+    <polygon points="0,${hgt} ${pts.join(" ")} ${w},${hgt}" fill="url(#${id})"/><polyline points="${pts.join(" ")}" fill="none" stroke="#38bdf8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="${pts[pts.length - 1].split(",")[0]}" cy="${pts[pts.length - 1].split(",")[1]}" r="3" fill="#eaf0fa"/></svg>`);
+}
+/** Ring gauge for a 0..1 fraction. */
+export function ringGauge(frac, color, title) {
+  const r = 20, c = 2 * Math.PI * r, f = Math.max(0, Math.min(1, frac));
+  return raw(`<svg class="viz ring" viewBox="0 0 52 52" role="img" aria-label="${String(title).replace(/"/g, "&quot;")}"><circle cx="26" cy="26" r="${r}" fill="none" stroke="rgba(255,255,255,.12)" stroke-width="5"/>
+    <circle cx="26" cy="26" r="${r}" fill="none" stroke="${color}" stroke-width="5" stroke-linecap="round" stroke-dasharray="${(c * f).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 26 26)"/>
+    <text x="26" y="30" text-anchor="middle" font-size="11" font-weight="700" fill="#eaf0fa">${Math.round(f * 100)}%</text></svg>`);
+}
+/** Horizontal share bar (part of whole). */
+export function shareBar(part, whole, color, title) {
+  const f = whole ? Math.max(0, Math.min(1, part / whole)) : 0;
+  return raw(`<div class="viz share" role="img" aria-label="${String(title).replace(/"/g, "&quot;")}"><div class="share-track"><i style="width:${(f * 100).toFixed(0)}%;background:${color}"></i></div><span>${part} of ${whole}</span></div>`);
 }
 
 export const filterChip = ({ key, text, count, on = false }) =>
@@ -92,9 +116,9 @@ export function auditTimeline(steps) {
 }
 
 /** Labelled severity-ringed pin for the decorative dashboard map (positions are percentages). */
-export function mapMarker({ x, y, tone, code, place, state, ring = false, low = false, up = false }) {
-  return html`<div class="pin tone-${tone} ${Number(x) > 60 ? "flip" : ""} ${low ? "low" : ""} ${up ? "up" : ""}" style="left:${x}%;top:${y}%">${ring ? raw('<span class="pin-ring" aria-hidden="true"></span>') : ""}
-    <span class="pin-dot" aria-hidden="true"></span><span class="pin-label glass-lite"><b>${code}</b> ${place}<span class="pin-state">${state}</span></span></div>`;
+export function mapMarker({ x, y, tone, code, place, state, ring = false, low = false, up = false, flipLeft = false }) {
+  return html`<div class="pin tone-${tone} ${Number(x) > 60 || flipLeft ? "flip" : ""} ${low ? "low" : ""} ${up ? "up" : ""}" style="left:${x}%;top:${y}%">${ring ? raw('<span class="pin-ring" aria-hidden="true"></span>') : ""}
+    <span class="pin-hex" aria-hidden="true"><svg viewBox="0 0 40 40"><polygon class="h1" points="20,4 34,12 34,28 20,36 6,28 6,12"/><polygon class="h2" points="20,12 27,16 27,24 20,28 13,24 13,16"/><path class="br" d="M2 10V2h8M30 2h8v8M38 30v8h-8M10 38H2v-8"/></svg></span><span class="pin-label glass-lite"><b>${code}</b> ${place}<span class="pin-state">${state}</span></span></div>`;
 }
 
 /** Sort used everywhere: severity first (most severe on top), then most recent. */

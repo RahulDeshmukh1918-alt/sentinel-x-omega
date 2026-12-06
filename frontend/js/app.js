@@ -164,9 +164,10 @@ async function refreshSummary() {
   ]);
   if (summary) {
     state.summary = summary;
-    setCount("alerts", summary.unacknowledged_alerts, true);
-    setCount("incidents", summary.active_incidents);
-    const bell = $("#bell-n");
+    // while the overview shows illustrative demo data it owns the badges; do not overwrite them with live counts
+    const demoCounts = document.body.dataset.demoCounts === "1";
+    if (!demoCounts) { setCount("alerts", summary.unacknowledged_alerts, true); setCount("incidents", summary.active_incidents); }
+    const bell = demoCounts ? null : $("#bell-n");
     if (bell) { bell.textContent = String(summary.unacknowledged_alerts); bell.classList.toggle("hidden", !summary.unacknowledged_alerts); }
   }
   renderStatus(health, summary || state.summary);
