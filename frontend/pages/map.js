@@ -6,7 +6,7 @@
 //                 coloured by the worst severity seen there (all statuses, so resolved ones count too).
 // Clicking a pin, camera or hotspot shows it in the side panel without leaving the map. Everything comes
 // from the API and refreshes every 5 s. Street tiles need internet; markers are placed by stored coordinates.
-import { addBaseLayers, reportIncidentDialog } from "../js/mapkit.js";
+import { addBaseLayers, addMapTools, PUNE, reportIncidentDialog } from "../js/mapkit.js";
 import { api, session } from "../js/api.js";
 import {
   $, ACTIVE, FILTER_HAZARDS, bindHazardFilter, bySeverityThenTime, camCode, errorToast, escapeHtml, fmtPct, fmtTime,
@@ -114,6 +114,12 @@ export async function render(root, { param }) {
     st.map = L.map($("#leaflet-map", root), { zoomControl: true, attributionControl: true, worldCopyJump: true })
       .setView([18.5, 73.85], 12);
     addBaseLayers(L, st.map, { onOk: () => { st.tileOk += 1; showTileNote(); }, onErr: () => { st.tileErrors += 1; showTileNote(); } });
+    addMapTools(L, st.map, {
+      fit: () => { const pts = located().map((l) => [l.latitude, l.longitude]); if (pts.length) st.map.fitBounds(L.latLngBounds(pts), { padding: [60, 60], maxZoom: 15, animate: false }); },
+      reset: () => st.map.setView(PUNE.center, PUNE.zoom, { animate: false }),
+      focus: () => { const ll = st.sel && selLatLng(st.sel); if (ll) st.map.setView(ll, Math.max(st.map.getZoom(), 15), { animate: false }); },
+    });
+    if (window.ResizeObserver) new ResizeObserver(() => st.map && st.map.invalidateSize()).observe($("#leaflet-map", root));
     st.locLayer = L.layerGroup().addTo(st.map);
     st.incLayer = L.layerGroup().addTo(st.map);
     st.camLayer = L.layerGroup();
@@ -123,13 +129,7 @@ export async function render(root, { param }) {
     $("#map-note", root).textContent = `Map library unavailable (${err.message}); details are listed beside the map.`;
   }
 
-  function showTileNote() {
-    const note = $("#map-note", root);
-    if (!note) return;
-    const offline = st.tileErrors > 0 && st.tileOk === 0;
-    note.hidden = !offline;
-    if (offline) note.textContent = "Street map tiles could not be loaded (no internet?). Markers are still placed by their stored coordinates.";
-  }
+  function showTileNote() { /* tile loading/errors are shown by the shared map status bar (mapkit.addBaseLayers) */ }
 
   function renderLegend() {
     const hot = st.view !== "active";

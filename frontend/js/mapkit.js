@@ -4,22 +4,61 @@
 import { api } from "./api.js";
 import { camCode, escapeHtml, hazardIcon, html, incId, label, relTime, fmtPct, SEV_RANK, ACTIVE, HAZARDS, SEVERITIES, modalForm, options, toast, errorToast } from "./dashboard.js";
 
-const TILE_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
+// Tile provider is configurable: define window.SENTINEL_MAP = { tileUrl, attribution, maxZoom } before the app loads
+// (e.g. in a small script tag in index.html) to use a hosted or self-hosted provider. Default: the public
+// OpenStreetMap standard tiles, which are fine for a demo but not for production traffic (see README).
+const CFG = window.SENTINEL_MAP || {};
+const TILE_URL = CFG.tileUrl || "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
+const TILE_ATTRIBUTION = CFG.attribution || '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> contributors';
 const SAT_URL = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
 const SAT_ATTRIBUTION = "Imagery &copy; Esri, Maxar, Earthstar Geographics";
 const BASE_KEY = "sx_basemap";
-/** Adds Dark street / Street / Satellite base layers and a switcher; the choice is remembered. Returns the layers. */
-export function addBaseLayers(L, map, { onOk, onErr } = {}) {
-  const mk = (url, attribution, className) => L.tileLayer(url, { maxZoom: 19, attribution, className })
-    .on("tileerror", () => onErr && onErr()).on("tileload", () => onOk && onOk());
+export const PUNE = { center: [18.5204, 73.8567], zoom: 11 };
+
+/** Adds Dark street / Street / Satellite base layers, a switcher (choice remembered), a "loading tiles" indicator and
+ *  an error banner with Retry. Returns the layers; ``layers.control`` is the Leaflet layers control. */
+export function addBaseLayers(L, map, { onOk, onErr, overlays = null } = {}) {
+  const host = map.getContainer();
+  const bar = document.createElement("div");
+  bar.className = "map-status"; bar.hidden = true; bar.setAttribute("role", "status");
+  host.append(bar);
+  let errors = 0, ok = 0, loading = 0;
+  const paint = () => {
+    if (errors > 0 && ok === 0) { bar.hidden = false; bar.className = "map-status err"; bar.innerHTML = 'Map tiles could not be loaded — the map service may be unavailable or you are offline. Markers still use their stored coordinates. <button type="button" class="btn sm">Retry</button>'; }
+    else if (loading > 0) { bar.hidden = false; bar.className = "map-status"; bar.textContent = "Loading map tiles…"; }
+    else bar.hidden = true;
+  };
+  bar.addEventListener("click", (e) => { if (e.target.closest("button")) { errors = 0; ok = 0; map.eachLayer((l) => { if (l instanceof L.TileLayer) l.redraw(); }); paint(); } });
+  const mk = (url, attribution, className) => L.tileLayer(url, { maxZoom: CFG.maxZoom || 19, attribution, className })
+    .on("loading", () => { loading = 1; paint(); }).on("load", () => { loading = 0; paint(); })
+    .on("tileerror", () => { errors += 1; paint(); onErr && onErr(); })
+    .on("tileload", () => { ok += 1; errors = 0; paint(); onOk && onOk(); });
   const layers = { "Dark street": mk(TILE_URL, TILE_ATTRIBUTION, "tiles-dark"), "Street": mk(TILE_URL, TILE_ATTRIBUTION, ""), "Satellite": mk(SAT_URL, SAT_ATTRIBUTION, "") };
   const saved = localStorage.getItem(BASE_KEY);
   layers[layers[saved] ? saved : "Street"].addTo(map);
-  L.control.layers(layers, null, { position: "topright", collapsed: true }).addTo(map);
+  layers.control = L.control.layers(layers, overlays, { position: "topright", collapsed: true }).addTo(map);
   map.on("baselayerchange", (e) => localStorage.setItem(BASE_KEY, e.name));
   return layers;
 }
-const TILE_ATTRIBUTION = '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> contributors';
+
+/** Map buttons under the zoom control: fit all cameras, reset to Pune, focus the selected camera/incident.
+ *  Handlers are supplied by the page, which knows what is selected and where the cameras are. */
+export function addMapTools(L, map, { fit, reset, focus }) {
+  const C = L.Control.extend({
+    options: { position: "topleft" },
+    onAdd() {
+      const box = L.DomUtil.create("div", "leaflet-bar map-tools");
+      for (const [cls, text, title, fn] of [["fit", "⤢", "Fit all cameras", fit], ["pune", "⌂", "Reset to Pune", reset], ["sel", "◎", "Focus selected camera or incident", focus]]) {
+        const b = L.DomUtil.create("a", `map-tool ${cls}`, box);
+        b.href = "#"; b.textContent = text; b.title = title; b.setAttribute("role", "button"); b.setAttribute("aria-label", title);
+        L.DomEvent.on(b, "click", (e) => { L.DomEvent.stop(e); fn(); });
+      }
+      L.DomEvent.disableClickPropagation(box);
+      return box;
+    },
+  });
+  return new C().addTo(map);
+}
 const PIN = 30, CAM = 24, SPREAD = 34;
 export const SEV_HEX = { CRITICAL: "#ff5a66", HIGH: "#ff9f1c", MEDIUM: "#f2d230", LOW: "#5cf0cb" };
 export const HAZARD_ORDER = ["FIRE", "SMOKE", "ROAD_ACCIDENT", "ELECTRICAL_SPARK", "PERSON_FALL"];
@@ -69,11 +108,15 @@ export class LiveMap {
 
   async init() {
     const L = await loadLeaflet();
-    this.map = L.map(this.el, { zoomControl: true, attributionControl: true, worldCopyJump: true }).setView([18.52, 73.86], 11);
-    addBaseLayers(L, this.map, { onOk: () => this.onTiles && this.onTiles(true), onErr: () => { this.tileErr = (this.tileErr || 0) + 1; if (this.onTiles) this.onTiles(false); } });
+    this.map = L.map(this.el, { zoomControl: true, attributionControl: true, worldCopyJump: true }).setView(PUNE.center, PUNE.zoom);
     this.camLayer = L.layerGroup().addTo(this.map);
     this.locLayer = L.layerGroup().addTo(this.map);
     this.incLayer = L.layerGroup().addTo(this.map);
+    this.resLayer = L.layerGroup().addTo(this.map);
+    addBaseLayers(L, this.map, { onOk: () => this.onTiles && this.onTiles(true), onErr: () => { this.tileErr = (this.tileErr || 0) + 1; if (this.onTiles) this.onTiles(false); },
+      overlays: { "Demo cameras": this.camLayer, "Active incidents": this.incLayer, "Resolved incidents": this.resLayer } });
+    addMapTools(L, this.map, { fit: () => this.fitCameras(), reset: () => this.resetView(), focus: () => this.focusSelected() });
+    if (window.ResizeObserver) { this.ro = new ResizeObserver(() => this.invalidate()); this.ro.observe(this.el); }
     return this;
   }
 
@@ -82,7 +125,8 @@ export class LiveMap {
     if (!this.map) return;
     const L = window.L;
     this.last = { incidents, cameras, locations };
-    this.camLayer.clearLayers(); this.locLayer.clearLayers(); this.incLayer.clearLayers(); this.markers.clear();
+    this.sel = { selectedId, highlightCam: highlightCam || trackCam };
+    this.camLayer.clearLayers(); this.locLayer.clearLayers(); this.incLayer.clearLayers(); this.resLayer.clearLayers(); this.markers.clear();
     const located = locations.filter((l) => l.latitude !== null && l.latitude !== undefined && l.longitude !== null);
     for (const l of located) {
       const at = [l.latitude, l.longitude];
@@ -113,7 +157,7 @@ export class LiveMap {
           zIndexOffset: 100 + (isResolved(i) ? 0 : 50) + (SEV_RANK[i.severity] || 0) * 10,
         }).bindTooltip(incidentTip(i), { direction: "top", offset: [dx, dy - PIN / 2 - 15] })
           .on("click", () => this.onSelect(i.id))
-          .on("keypress", (e) => { if (e.originalEvent.key === "Enter") this.onSelect(i.id); }).addTo(this.incLayer);
+          .on("keypress", (e) => { if (e.originalEvent.key === "Enter") this.onSelect(i.id); }).addTo(isResolved(i) ? this.resLayer : this.incLayer);
         this.markers.set(`inc${i.id}`, m);
       });
     }
@@ -153,9 +197,26 @@ export class LiveMap {
     if (m) m.openTooltip();
     return true;
   }
+  /** Zoom so every camera (own coordinates, else its location's) is visible. */
+  fitCameras() {
+    if (!this.map || !this.last) return;
+    const pts = this.last.cameras.map((c) => this.camLatLng(c, this.last.locations)).filter(Boolean);
+    if (pts.length) this.map.fitBounds(window.L.latLngBounds(pts), { padding: [60, 60], maxZoom: 15, animate: false });
+  }
+  resetView() { if (this.map) this.map.setView(PUNE.center, PUNE.zoom, { animate: false }); }
+  /** Focus whatever is selected: an incident, else a camera. Does nothing (returns false) when nothing is selected. */
+  focusSelected() {
+    if (!this.map || !this.last || !this.sel) return false;
+    const { incidents, cameras, locations } = this.last;
+    const inc = this.sel.selectedId !== null && this.sel.selectedId !== undefined && incidents.find((i) => i.id === this.sel.selectedId);
+    if (inc) { const cam = inc.camera_id && cameras.find((c) => c.id === inc.camera_id); return cam ? this.focusCamera(cam, locations, inc) : this.focus(inc, locations); }
+    const cam = this.sel.highlightCam !== null && this.sel.highlightCam !== undefined && cameras.find((c) => c.id === this.sel.highlightCam);
+    return cam ? this.focusCamera(cam, locations) : false;
+  }
   invalidate() { if (this.map) this.map.invalidateSize(); }
   destroy() {
     if (!this.map) return;
+    if (this.ro) { this.ro.disconnect(); this.ro = null; }
     const m = this.map; this.map = null; m.stop();
     if (m._animatingZoom) m.once("zoomend", () => m.remove()); else m.remove();
   }

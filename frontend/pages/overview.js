@@ -135,7 +135,6 @@ export async function render(root, ctx = {}) {
   // ---------------------------------------------------------------- map
   const lm = new LiveMap($("#dmap", root), { onSelect: (id) => select(id, false), onCamera: (id) => selectCamera(id, false) });
   let mapReady = false;
-  lm.onTiles = (ok) => { if (ok !== st.tilesOk) { st.tilesOk = ok || st.tilesOk; } const n = $("#map-note", root); if (n) { n.hidden = !(lm.tileErr && !ok); n.textContent = "Street map tiles could not be loaded (no internet?). Markers are still placed by their stored coordinates."; } };
   lm.init().then(() => { mapReady = true; $("#dmap", root).__leaflet = lm.map; drawMap(); }).catch((e) => { const n = $("#map-note", root); n.hidden = false; n.textContent = `Map library unavailable (${e.message}).`; });
   $("#legend", root).innerHTML = legendHtml();
   function drawMap() {

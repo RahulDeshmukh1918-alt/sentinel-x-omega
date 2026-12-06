@@ -238,7 +238,15 @@ YOLOv4 weights** (the reference repository does not publish them), so vehicles a
 instead, and the dashboard's health panel says so. Incident confidences are those scores, not calibrated
 probabilities, and nothing here measures real-world detection performance.
 
-Map: the dashboard and Map page use Leaflet with OpenStreetMap, dark and Esri satellite layers. The God's Eye View
+Map: the dashboard and Map page use Leaflet with real OpenStreetMap tiles (`https://tile.openstreetmap.org/{z}/{x}/{y}.png`,
+attribution always visible), plus dark and Esri satellite layers. It opens on Pune; buttons under the zoom control fit all
+cameras, reset to Pune and focus the selected camera/incident; the layer control toggles demo cameras, active incidents and
+resolved incidents. A "Loading map tiles…" bar shows while tiles load, and if they fail a banner with **Retry** appears while
+the rest of the dashboard keeps working. The tile provider is configurable: define
+`window.SENTINEL_MAP = { tileUrl, attribution, maxZoom }` in a script tag before `js/app.js` loads. The public OSM tile
+server is for light use only (see its tile usage policy); for production traffic use a hosted provider (e.g. MapTiler,
+Stadia, Thunderforest) or self-host tiles (e.g. OpenMapTiles/tileserver-gl) and point `tileUrl` at it. Tiles are fetched by
+the browser on demand and cached by it; nothing is bulk-downloaded. The God's Eye View
 project (MIT, CesiumJS globe) was inspected; its behaviours that fit a 2-D map (satellite imagery, fly-to focus,
 camera tracking, selection-driven focus) are implemented here, but its code and public data layers (flights,
 ships, satellites, public cameras) are **not** embedded. A Cesium 3-D globe could not be verified in the headless
