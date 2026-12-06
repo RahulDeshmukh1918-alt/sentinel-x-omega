@@ -116,7 +116,7 @@ sentinel-x-omega/
 │   ├── services/             # risk, response, incident, alert, audit agents; pipeline; jobs
 │   ├── ai/                   # video_source, preprocessor, detector, postprocessor
 │   └── database/connection.py
-├── frontend/                 # index.html, css/, js/ (app, api, dashboard helpers), pages/ (one module per page)
+├── frontend/                 # index.html, incident-map.html (standalone), css/ (styles, glass), js/ (app, api, dashboard, mapkit, ui, demo-data), pages/
 ├── ml/                       # training/, evaluation/, models/ (weights, git-ignored)
 ├── data/                     # sample_videos/, test_data/, uploads/ (contents git-ignored)
 ├── docs/                     # architecture/, api/, database/, testing/
@@ -166,6 +166,35 @@ Operator/viewer accounts: `create_admin.py --role OPERATOR` / `--role VIEWER`.
 The dashboard is served by the backend — open **http://localhost:8000/** and sign in.
 No build step is needed. To host it separately (e.g. `python -m http.server 5500` inside
 `frontend/`), add that origin to `CORS_ORIGINS` and set the API URL on the Settings page.
+
+Look and feel: a restrained dark graphite theme with subtle glass cards and a single cyan accent
+(`frontend/css/glass.css`; fonts fall back to system fonts unless Space Grotesk / Inter are installed).
+A top bar carries the logo, system status, search (Ctrl K), notifications and operator profile; the
+sidebar groups pages into Monitor, Manage and System.
+
+**Overview** (*Situation overview*) is wired to the backend and refreshes every 5 s (polling; the API has
+no WebSocket/SSE) by updating panels in place, so the map is never rebuilt:
+- six cards: Active incidents, Critical incidents, Cameras online, Cameras offline, Incidents today,
+  Average response time (alert to acknowledgement);
+- a live Leaflet map (Street default, with Dark street / Satellite switcher; OpenStreetMap and Esri imagery, no API key, choice remembered) with hazard, severity, status and camera filters, a legend, per-hazard
+  markers coloured by severity, camera markers (shown even with no incident) and resolved incidents faded;
+- **Current Active Incident**: the most recent active incident with camera, confidence, time, evidence frame
+  and *View on Map*, *View Details*, *Acknowledge*, *Mark Resolved* (saved with `PATCH /api/v1/incidents/{id}`),
+  or "No active incidents detected." when there is none;
+- **+ Report incident** (operators) on the Overview map and the Map page: choose hazard, severity, location and
+  optional camera; it is stored as a MANUAL incident (`POST /api/v1/incidents`) and appears on the map at once;
+- camera monitoring tiles, recent incidents, unacknowledged alerts and analytics (by hazard, by severity,
+  14-day trend, per-camera activity). A new incident adds its marker, updates counts and panels, raises a
+  toast and highlights its camera.
+
+Provenance is explicit: a banner counts demo-detector incidents (synthetic or prerecorded clips) versus
+manual ones, and seeded locations are illustrative demo locations. Only when the API is unreachable, or
+after **Show illustrative demo data**, does the page show a fixed demo set labelled
+`DEMO DATA · simulated live feed`. The **Map** page adds severity, status and camera filters and a
+*Mark resolved* action. Shared map code lives in `frontend/js/mapkit.js`.
+`frontend/incident-map.html` is a standalone tracking map (Leaflet, OpenStreetMap tiles, 5 s polling,
+tracking log, *Auto-track new*, *Track on map*, Acknowledge via `PATCH /api/v1/incidents/{id}`); open it from
+the Overview or at `/incident-map.html` while signed in (it reuses the dashboard session token).
 
 Pages (layout follows the design-review deck): Overview · Live Monitoring · Incidents ·
 Incident detail · Alerts (alert desk) · Cameras (camera network) · Response (response guide) ·
@@ -306,7 +335,7 @@ parameters, not validated predictions**. To train a real model see [ml/README.md
 2. Use the **All hazards / Fire / Road accident** filter on the incident queue. The same choice
    applies on **Alerts** and the **Incident Map** (it is remembered in the browser). Filtering only
    changes what is shown.
-3. **Incident Map** (sidebar → System): a full-height street map (OpenStreetMap; needs internet for
+3. **Incident Map** (sidebar → Manage → *Locations*): a full-height street map (OpenStreetMap; needs internet for
    the tiles) with a side panel.
    * **Active** view: each active incident at its camera's location — fire or car icon, colour =
      severity, incident id (`INC-00001`) above the pin; uploads without a camera are drawn dashed

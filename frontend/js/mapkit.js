@@ -1,0 +1,160 @@
+// Shared Leaflet map for the dashboard: OpenStreetMap tiles, hazard-specific incident pins (colour = severity),
+// camera pins, a legend, and in-place updates so the map never has to be rebuilt when data changes.
+// Everything drawn comes from the API data passed to update(); nothing is hardcoded here.
+import { api } from "./api.js";
+import { camCode, escapeHtml, hazardIcon, html, incId, label, relTime, fmtPct, SEV_RANK, ACTIVE, HAZARDS, SEVERITIES, modalForm, options, toast, errorToast } from "./dashboard.js";
+
+const TILE_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
+const SAT_URL = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
+const SAT_ATTRIBUTION = "Imagery &copy; Esri, Maxar, Earthstar Geographics";
+const BASE_KEY = "sx_basemap";
+/** Adds Dark street / Street / Satellite base layers and a switcher; the choice is remembered. Returns the layers. */
+export function addBaseLayers(L, map, { onOk, onErr } = {}) {
+  const mk = (url, attribution, className) => L.tileLayer(url, { maxZoom: 19, attribution, className })
+    .on("tileerror", () => onErr && onErr()).on("tileload", () => onOk && onOk());
+  const layers = { "Dark street": mk(TILE_URL, TILE_ATTRIBUTION, "tiles-dark"), "Street": mk(TILE_URL, TILE_ATTRIBUTION, ""), "Satellite": mk(SAT_URL, SAT_ATTRIBUTION, "") };
+  const saved = localStorage.getItem(BASE_KEY);
+  layers[layers[saved] ? saved : "Street"].addTo(map);
+  L.control.layers(layers, null, { position: "topright", collapsed: true }).addTo(map);
+  map.on("baselayerchange", (e) => localStorage.setItem(BASE_KEY, e.name));
+  return layers;
+}
+const TILE_ATTRIBUTION = '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> contributors';
+const PIN = 30, CAM = 24, SPREAD = 34;
+export const SEV_HEX = { CRITICAL: "#ff5a66", HIGH: "#ff9f1c", MEDIUM: "#f2d230", LOW: "#5cf0cb" };
+export const HAZARD_ORDER = ["FIRE", "SMOKE", "ROAD_ACCIDENT", "ELECTRICAL_SPARK", "PERSON_FALL"];
+const CAMERA_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8a2 2 0 012-2h2.5l1.5-2h6l1.5 2H19a2 2 0 012 2v10a2 2 0 01-2 2H5a2 2 0 01-2-2z"/><circle cx="12" cy="13" r="3.5"/></svg>';
+
+let leafletLoading = null;
+/** Load the vendored Leaflet once (script + stylesheet). Resolves to window.L. */
+export function loadLeaflet() {
+  if (window.L) return Promise.resolve(window.L);
+  if (!leafletLoading) {
+    leafletLoading = new Promise((resolve, reject) => {
+      const css = document.createElement("link");
+      css.rel = "stylesheet"; css.href = "/vendor/leaflet/leaflet.css"; document.head.append(css);
+      const js = document.createElement("script");
+      js.src = "/vendor/leaflet/leaflet.js";
+      js.onload = () => (window.L ? resolve(window.L) : reject(new Error("Leaflet did not initialise")));
+      js.onerror = () => { leafletLoading = null; reject(new Error("could not load /vendor/leaflet/leaflet.js")); };
+      document.head.append(js);
+    });
+  }
+  return leafletLoading;
+}
+
+export const camState = (c) => c.monitoring_job_id ? ["monitoring", "Monitoring"] : c.status === "ONLINE" ? ["online", "Online"]
+  : c.status === "OFFLINE" || c.status === "ERROR" ? ["offline", label(c.status)] : ["unknown", "Not started"];
+export const isResolved = (i) => !ACTIVE.includes(i.status);
+/** Where the incident came from, so seeded/demo results are never mistaken for model detections. */
+export const provenance = (i) => i.source === "MANUAL" ? "Manual report" : i.is_demo ? "Demo detector (synthetic clip)" : "Model detection";
+
+/** Popup / tooltip body: camera ID, incident ID, hazard, severity, confidence, status. Escaped. */
+export function incidentTip(i) {
+  return `<div class="map-pop"><b>${escapeHtml(incId(i.id))} · ${escapeHtml(label(i.incident_type))}</b>
+    <div>${escapeHtml(label(i.severity))} · ${escapeHtml(label(i.status))} · confidence ${i.peak_confidence === null || i.peak_confidence === undefined ? "n/a" : fmtPct(i.peak_confidence)}</div>
+    <div>${i.camera_id ? escapeHtml(camCode(i.camera_id)) : "no camera"} · ${escapeHtml(i.location_name || "unknown location")}</div>
+    <div class="small muted">${escapeHtml(provenance(i))} · ${escapeHtml(relTime(i.last_detection_at))}</div></div>`;
+}
+
+export function legendHtml() {
+  return `<div class="map-legend-row">${HAZARD_ORDER.map((h) => `<span>${hazardIcon(h, 13)} ${escapeHtml(label(h))}</span>`).join("")}</div>
+    <div class="map-legend-row"><span><i class="lg sev-CRITICAL"></i>Critical</span><span><i class="lg sev-HIGH"></i>High</span><span><i class="lg sev-MEDIUM"></i>Medium</span><span><i class="lg sev-LOW"></i>Low</span>
+    <span><i class="lg resolved"></i>Resolved (faded)</span><span><i class="lg cam-online"></i>Camera online</span><span><i class="lg cam-offline"></i>Offline</span><span><i class="lg cam-unknown"></i>Not started</span></div>`;
+}
+
+export class LiveMap {
+  /** el: container; onSelect(incidentId), onCamera(cameraId) are called on marker clicks. */
+  constructor(el, { onSelect = () => {}, onCamera = () => {} } = {}) { this.el = el; this.onSelect = onSelect; this.onCamera = onCamera; this.map = null; this.fitted = false; this.last = null; this.markers = new Map(); }
+
+  async init() {
+    const L = await loadLeaflet();
+    this.map = L.map(this.el, { zoomControl: true, attributionControl: true, worldCopyJump: true }).setView([18.52, 73.86], 11);
+    addBaseLayers(L, this.map, { onOk: () => this.onTiles && this.onTiles(true), onErr: () => { this.tileErr = (this.tileErr || 0) + 1; if (this.onTiles) this.onTiles(false); } });
+    this.camLayer = L.layerGroup().addTo(this.map);
+    this.locLayer = L.layerGroup().addTo(this.map);
+    this.incLayer = L.layerGroup().addTo(this.map);
+    return this;
+  }
+
+  /** Redraw markers from the data. Cheap enough to call on every poll; the map view (zoom/pan) is left alone. */
+  update({ incidents, cameras, locations, selectedId = null, highlightCam = null, showResolved = false }) {
+    if (!this.map) return;
+    const L = window.L;
+    this.last = { incidents, cameras, locations };
+    this.camLayer.clearLayers(); this.locLayer.clearLayers(); this.incLayer.clearLayers(); this.markers.clear();
+    const located = locations.filter((l) => l.latitude !== null && l.latitude !== undefined && l.longitude !== null);
+    for (const l of located) {
+      const at = [l.latitude, l.longitude];
+      L.marker(at, { icon: L.divIcon({ className: "", iconSize: [12, 12], iconAnchor: [6, 6], html: '<div class="loc-pin"></div>' }), keyboard: false, title: l.name, zIndexOffset: -200 })
+        .bindTooltip(escapeHtml(l.name), { direction: "bottom", offset: [0, 8], className: "loc-label", permanent: true }).addTo(this.locLayer);
+      const cams = cameras.filter((c) => c.location_id === l.id);
+      cams.forEach((c, k) => {
+        const a = Math.PI / 2 + (Math.PI * (k + 1)) / (cams.length + 1);
+        const dx = Math.cos(a) * SPREAD, dy = Math.sin(a) * SPREAD;
+        const [cls, text] = camState(c);
+        const hl = highlightCam === c.id;
+        const m = L.marker(at, {
+          icon: L.divIcon({ className: "", iconSize: [CAM, CAM], iconAnchor: [CAM / 2 - dx, CAM / 2 - dy], html: `<div class="cam-pin cam-${cls}${hl ? " sel" : ""}" data-cam="${c.id}">${CAMERA_SVG}</div>` }),
+          keyboard: true, title: `${camCode(c.id)} ${c.name} · ${text}`, zIndexOffset: 50,
+        }).bindTooltip(escapeHtml(`${camCode(c.id)} · ${c.name} — ${text}`), { direction: "top", offset: [dx, dy - CAM / 2] }).on("click", () => this.onCamera(c.id)).addTo(this.camLayer);
+        this.markers.set(`cam${c.id}`, m);
+      });
+      const incs = incidents.filter((i) => i.location_id === l.id && (showResolved || !isResolved(i)))
+        .sort((a, b) => SEV_RANK[b.severity] - SEV_RANK[a.severity] || new Date(b.last_detection_at) - new Date(a.last_detection_at));
+      incs.forEach((i, k) => {
+        const a = incs.length === 1 ? 0 : -Math.PI / 2 + (Math.PI * k) / (incs.length - 1);
+        const dx = Math.cos(a) * SPREAD, dy = Math.sin(a) * SPREAD;
+        const sel = selectedId === i.id;
+        const m = L.marker(at, {
+          icon: L.divIcon({ className: "", iconSize: [PIN, PIN], iconAnchor: [PIN / 2 - dx, PIN / 2 - dy],
+            html: `<div class="inc-pin sev-${i.severity}${isResolved(i) ? " resolved" : ""}${sel ? " focus" : ""}" data-inc="${i.id}">${hazardIcon(i.incident_type, 16)}<span class="inc-tag">${escapeHtml(incId(i.id))}</span></div>` }),
+          keyboard: true, title: `${incId(i.id)} ${label(i.incident_type)} ${label(i.severity)}${isResolved(i) ? " (resolved)" : ""}`, riseOnHover: true,
+          zIndexOffset: 100 + (isResolved(i) ? 0 : 50) + (SEV_RANK[i.severity] || 0) * 10,
+        }).bindTooltip(incidentTip(i), { direction: "top", offset: [dx, dy - PIN / 2 - 15] })
+          .on("click", () => this.onSelect(i.id))
+          .on("keypress", (e) => { if (e.originalEvent.key === "Enter") this.onSelect(i.id); }).addTo(this.incLayer);
+        this.markers.set(`inc${i.id}`, m);
+      });
+    }
+    if (!this.fitted && located.length) {
+      this.fitted = true;
+      this.map.fitBounds(L.latLngBounds(located.map((l) => [l.latitude, l.longitude])), { padding: [60, 60], maxZoom: 14, animate: false });
+    }
+  }
+
+  /** Centre on an incident's stored location and open its tooltip. Returns false when it has no coordinates. */
+  focus(incident, locations) {
+    const loc = locations.find((l) => l.id === incident.location_id);
+    if (!this.map || !loc || loc.latitude === null || loc.latitude === undefined) return false;
+    this.map.setView([loc.latitude, loc.longitude], Math.max(this.map.getZoom(), 15), { animate: false });
+    const m = this.markers.get(`inc${incident.id}`);
+    if (m) m.openTooltip();
+    return true;
+  }
+  invalidate() { if (this.map) this.map.invalidateSize(); }
+  destroy() {
+    if (!this.map) return;
+    const m = this.map; this.map = null; m.stop();
+    if (m._animatingZoom) m.once("zoomend", () => m.remove()); else m.remove();
+  }
+}
+
+/** "Report incident" dialog for the map pages. Creates a manual incident (POST /incidents, source MANUAL) and returns it, or null. */
+export async function reportIncidentDialog({ locationId = null, cameraId = null } = {}) {
+  const [locs, cams] = await Promise.all([api.locations().catch(() => []), api.cameras().catch(() => [])]);
+  const data = await modalForm("Report incident", html`
+    <div class="banner info"><div>Manual report, stored with source <b>MANUAL</b>. It is placed on the map at the chosen location or at the camera's location.</div></div>
+    <div class="field"><label>Hazard</label><select name="incident_type">${options(HAZARDS, "FIRE")}</select></div>
+    <div class="field"><label>Severity</label><select name="severity">${options(SEVERITIES.slice().reverse(), "HIGH")}</select></div>
+    <div class="field"><label>Location</label><select name="location_id" required><option value="">Choose location…</option>${locs.map((l) => html`<option value="${l.id}" ${l.id === locationId ? "selected" : ""}>${l.name}${l.latitude === null ? " (no coordinates)" : ""}</option>`)}</select></div>
+    <div class="field"><label>Camera (optional)</label><select name="camera_id"><option value="">— none —</option>${cams.map((c) => html`<option value="${c.id}" ${c.id === cameraId ? "selected" : ""}>${camCode(c.id)} · ${c.name}</option>`)}</select></div>
+    <div class="field"><label>Description</label><textarea name="description" maxlength="2000"></textarea></div>`, "Create incident");
+  if (!data) return null;
+  try {
+    const inc = await api.reportIncident({ incident_type: data.incident_type, severity: data.severity, location_id: Number(data.location_id),
+      camera_id: data.camera_id ? Number(data.camera_id) : null, description: data.description || null });
+    toast(`${incId(inc.id)} reported and placed on the map`, "success");
+    return inc;
+  } catch (err) { errorToast(err); return null; }
+}
