@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import os
 import threading
+import warnings
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -79,7 +80,11 @@ class AccidentCropClassifier:
         self._tf = tf
         self._preprocess = preprocess_input
         self._features = DenseNet201(weights=str(densenet_path), include_top=False, pooling="avg")
-        self._ann = tf.keras.models.load_model(str(ann_path), compile=False)
+        with warnings.catch_warnings():
+            # The saved classifier declares its first Dense layer with the legacy `input_shape` argument;
+            # Keras warns about that while deserialising. The file is third-party, so silence it only here.
+            warnings.filterwarnings("ignore", message="Do not pass an `input_shape`", category=UserWarning)
+            self._ann = tf.keras.models.load_model(str(ann_path), compile=False)
         if tuple(self._ann.input_shape[1:]) != (1920,) or tuple(self._ann.output_shape[1:]) != (1,):
             raise ClassifierUnavailable(f"unexpected classifier shape {self._ann.input_shape} -> {self._ann.output_shape}")
         self.threshold = float(threshold)
