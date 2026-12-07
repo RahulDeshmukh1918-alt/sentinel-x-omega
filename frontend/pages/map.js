@@ -6,7 +6,8 @@
 //                 coloured by the worst severity seen there (all statuses, so resolved ones count too).
 // Clicking a pin, camera or hotspot shows it in the side panel without leaving the map. Everything comes
 // from the API and refreshes every 5 s. Street tiles need internet; markers are placed by stored coordinates.
-import { addBaseLayers, addMapTools, PUNE, reportIncidentDialog } from "../js/mapkit.js";
+import { addBaseLayers, addMapTools, createHeatLayer, loadLeaflet, PUNE, reportIncidentDialog } from "../js/mapkit.js";
+import { locationDialog } from "../js/locpicker.js";
 import { GoogleLiveMap } from "../js/gmap.js";
 import { api, session } from "../js/api.js";
 import {
@@ -23,27 +24,11 @@ const SEV_HEX = { CRITICAL: "#ef4b52", HIGH: "#f08a2c", MEDIUM: "#e9b949", LOW: 
 const VIEWS = [["active", "Active"], ["7", "Last 7 days"], ["30", "Last 30 days"]];
 const VIEW_KEY = "sentinel.mapView";
 const CAM_KEY = "sentinel.mapCameras";
+const OVERLAY_KEY = "sentinel.mapOverlays";
+const MAX_PINS = 5;          // a location with more incidents shows the most severe few plus a "+N" bubble
+const COVERAGE_M = 150;     // illustrative camera coverage radius (metres); real fields of view are not stored
+const SEV_WEIGHT = { CRITICAL: 1, HIGH: 0.75, MEDIUM: 0.5, LOW: 0.3 };
 const CAMERA_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8a2 2 0 012-2h2.5l1.5-2h6l1.5 2H19a2 2 0 012 2v10a2 2 0 01-2 2H5a2 2 0 01-2-2z"/><circle cx="12" cy="13" r="3.5"/></svg>';
-
-let leafletLoading = null;
-/** Load the vendored Leaflet once (script + stylesheet). Resolves to window.L. */
-function loadLeaflet() {
-  if (window.L) return Promise.resolve(window.L);
-  if (!leafletLoading) {
-    leafletLoading = new Promise((resolve, reject) => {
-      const css = document.createElement("link");
-      css.rel = "stylesheet";
-      css.href = "/vendor/leaflet/leaflet.css";
-      document.head.append(css);
-      const js = document.createElement("script");
-      js.src = "/vendor/leaflet/leaflet.js";
-      js.onload = () => (window.L ? resolve(window.L) : reject(new Error("Leaflet did not initialise")));
-      js.onerror = () => { leafletLoading = null; reject(new Error("could not load /vendor/leaflet/leaflet.js")); };
-      document.head.append(js);
-    });
-  }
-  return leafletLoading;
-}
 
 const sourceTag = (c) => (c.source_type === "FILE" ? "demo clip" : c.source_type === "WEBCAM" ? "webcam" : "RTSP stream");
 /** Camera state shown on the map: monitoring (job running) > online > offline/error > unknown. */
@@ -141,7 +126,18 @@ export async function render(root, { param }) {
     const L = await loadLeaflet();
     st.map = L.map($("#leaflet-map", root), { zoomControl: true, attributionControl: true, worldCopyJump: true })
       .setView([18.5, 73.85], 12);
-    addBaseLayers(L, st.map, { onOk: () => { st.tileOk += 1; showTileNote(); }, onErr: () => { st.tileErrors += 1; showTileNote(); } });
+    st.heat = createHeatLayer(L);
+    st.covLayer = L.layerGroup();
+    let ov = {};
+    try { ov = JSON.parse(localStorage.getItem(OVERLAY_KEY) || "{}") || {}; } catch { ov = {}; }
+    st.overlays = { heat: ov.heat !== false, cov: ov.cov !== false };
+    const named = { "Incident heatmap": "heat", "Camera coverage (illustrative)": "cov" };
+    addBaseLayers(L, st.map, { onOk: () => { st.tileOk += 1; showTileNote(); }, onErr: () => { st.tileErrors += 1; showTileNote(); },
+      overlays: { "Incident heatmap": st.heat, "Camera coverage (illustrative)": st.covLayer } });
+    if (st.overlays.heat) st.heat.addTo(st.map);
+    if (st.overlays.cov) st.covLayer.addTo(st.map);
+    const remember = (e, on) => { const k = named[e.name]; if (!k) return; st.overlays[k] = on; localStorage.setItem(OVERLAY_KEY, JSON.stringify(st.overlays)); renderLegend(); };
+    st.map.on("overlayadd", (e) => remember(e, true)).on("overlayremove", (e) => remember(e, false));
     addMapTools(L, st.map, {
       fit: () => { const pts = located().map((l) => [l.latitude, l.longitude]); if (pts.length) st.map.fitBounds(L.latLngBounds(pts), { padding: [60, 60], maxZoom: 15, animate: false }); },
       reset: () => st.map.setView(PUNE.center, PUNE.zoom, { animate: false }),
@@ -169,10 +165,14 @@ export async function render(root, { param }) {
       <span><i class="lg sev-CRITICAL"></i>Critical</span><span><i class="lg sev-HIGH"></i>High</span>
       <span><i class="lg sev-MEDIUM"></i>Medium</span><span><i class="lg sev-LOW"></i>Low</span>
       ${st.showCams ? html`<span><i class="lg cam-monitoring"></i>Monitoring</span><span><i class="lg cam-online"></i>Online</span>
-        <span><i class="lg cam-offline"></i>Offline</span><span><i class="lg cam-unknown"></i>Not started</span>` : ""}`);
+        <span><i class="lg cam-offline"></i>Offline</span><span><i class="lg cam-unknown"></i>Not started</span>` : ""}
+      ${st.overlays && st.overlays.heat && st.map ? html`<span><i class="lg heat"></i>Heatmap · incident density × severity</span>` : ""}
+      ${st.overlays && st.overlays.cov && st.showCams && st.map ? html`<span><i class="lg cov"></i>Coverage · illustrative ${COVERAGE_M} m</span>` : ""}`);
   }
 
   const located = () => st.data.locations.filter((l) => l.latitude !== null && l.longitude !== null);
+  /** A camera's own stored coordinates, when it has them (else its pins sit around its location point). */
+  const camAt = (c) => (c.latitude !== null && c.latitude !== undefined && c.longitude !== null && c.longitude !== undefined ? [c.latitude, c.longitude] : null);
   const locOf = (id) => st.data.locations.find((l) => l.id === id);
 
   // ------------------------------------------------------------ drawing
@@ -202,7 +202,10 @@ export async function render(root, { param }) {
     st.locLayer.clearLayers();
     st.incLayer.clearLayers();
     st.camLayer.clearLayers();
+    st.covLayer.clearLayers();
     const { cameras, incidents } = st.data;
+    st.heat.setPoints(incidents.map((i) => { const l = locOf(i.location_id); return l && l.latitude !== null && l.latitude !== undefined
+      ? [l.latitude, l.longitude, (SEV_WEIGHT[i.severity] || 0.3) * (ACTIVE.includes(i.status) ? 1 : 0.45)] : null; }).filter(Boolean));
     const hot = st.view !== "active";
     for (const l of located()) {
       const at = [l.latitude, l.longitude];
@@ -221,6 +224,7 @@ export async function render(root, { param }) {
         const dy = Math.sin(a) * SPREAD;
         const [cls, text] = camState(c);
         const selected = st.sel && st.sel.kind === "camera" && st.sel.id === c.id;
+        if (st.showCams) L.circle(camAt(c) || at, { radius: COVERAGE_M, className: `cov-ring cov-${cls}${selected ? " sel" : ""}`, interactive: false }).addTo(st.covLayer);
         L.marker(at, {
           icon: L.divIcon({ className: "", iconSize: [CAM, CAM], iconAnchor: [CAM / 2 - dx, CAM / 2 - dy],
             html: `<div class="cam-pin cam-${cls}${selected ? " sel" : ""}" data-cam="${c.id}">${CAMERA_SVG}</div>` }),
@@ -246,9 +250,25 @@ export async function render(root, { param }) {
         }).on("click", () => select({ kind: "location", id: l.id })).addTo(st.incLayer);
         continue;
       }
-      // active view: incidents on the right half of the ring, most severe first
-      incs.sort(bySeverityThenTime).forEach((i, k) => {
-        const a = incs.length === 1 ? 0 : -Math.PI / 2 + (Math.PI * k) / (incs.length - 1);
+      // active view: incidents on the right half of the ring, most severe first. A crowded location keeps the
+      // MAX_PINS - 1 most severe pins and folds the rest into a "+N" bubble (click it to list them all in the panel).
+      incs.sort(bySeverityThenTime);
+      const shown = incs.length > MAX_PINS ? incs.slice(0, MAX_PINS - 1) : incs;
+      const slots = incs.length > MAX_PINS ? MAX_PINS : shown.length;
+      if (incs.length > MAX_PINS) {
+        const a = Math.PI / 2, dx = Math.cos(a) * SPREAD, dy = Math.sin(a) * SPREAD, more = incs.length - shown.length;
+        const rest = incs.slice(shown.length), sev = worst(rest);
+        const selected = st.sel && st.sel.kind === "location" && st.sel.id === l.id;
+        L.marker(at, {
+          icon: L.divIcon({ className: "", iconSize: [PIN, PIN], iconAnchor: [PIN / 2 - dx, PIN / 2 - dy],
+            html: `<div class="inc-more sev-${sev}${selected ? " focus" : ""}" data-more="${l.id}">+${more}</div>` }),
+          keyboard: true, title: `${l.name}: ${more} more incident(s)`, zIndexOffset: 120,
+        }).bindTooltip(escapeHtml(`${l.name}: ${incs.length} incidents here — ${more} more not pinned (worst ${label(sev).toLowerCase()}). Click to list them.`), { direction: "top", offset: [dx, dy - PIN / 2] })
+          .on("click", () => select({ kind: "location", id: l.id }))
+          .addTo(st.incLayer);
+      }
+      shown.forEach((i, k) => {
+        const a = slots === 1 ? 0 : -Math.PI / 2 + (Math.PI * k) / (slots - 1);
         const dx = Math.cos(a) * SPREAD;
         const dy = Math.sin(a) * SPREAD;
         const selected = st.sel && st.sel.kind === "incident" && st.sel.id === i.id;
@@ -408,7 +428,8 @@ export async function render(root, { param }) {
         })}</ul>` : ""}
         <div class="pl-sub">Incidents</div>
         ${incs.length ? html`<ul class="pl-list">${incs.map(incidentRow)}</ul>` : html`<div class="empty small">None${hz ? ` (${label(hz).toLowerCase()})` : ""}.</div>`}
-        <div class="btn-row pl-acts"><a class="btn sm" target="_blank" rel="noopener noreferrer" href="https://www.openstreetmap.org/?mlat=${l.latitude}&mlon=${l.longitude}#map=17/${l.latitude}/${l.longitude}">OpenStreetMap ↗</a></div>`);
+        <div class="btn-row pl-acts">${isAdmin ? html`<button type="button" class="btn sm primary" data-edit-loc="${l.id}">Edit / move on map</button>` : ""}
+          ${l.latitude !== null ? html`<a class="btn sm" target="_blank" rel="noopener noreferrer" href="https://www.openstreetmap.org/?mlat=${l.latitude}&mlon=${l.longitude}#map=17/${l.latitude}/${l.longitude}">OpenStreetMap ↗</a>` : ""}</div>`);
       return;
     }
 
@@ -441,14 +462,15 @@ export async function render(root, { param }) {
   function renderLocations() {
     const { locations, cameras } = st.data;
     $("#loc-title", root).textContent = `Locations (${locations.length})`;
-    $("#loc-table", root).innerHTML = String(html`<table><thead><tr><th>Name</th><th>Cameras</th><th>Coordinates</th><th>Active incidents</th></tr></thead><tbody>
+    $("#loc-table", root).innerHTML = String(html`<table><thead><tr><th>Name</th><th>Cameras</th><th>Coordinates</th><th>Active incidents</th>${isAdmin ? html`<th></th>` : ""}</tr></thead><tbody>
       ${locations.length ? locations.map((l) => {
         const cams = cameras.filter((c) => c.location_id === l.id);
         return html`<tr><td><b>${l.name}</b><div class="muted small">${l.address || ""}</div></td>
           <td class="small">${cams.length ? cams.map((c) => html`<div><a href="#/camera/${c.id}">${camCode(c.id)} · ${c.name}</a> <span class="muted">(${sourceTag(c)} · ${camState(c)[1].toLowerCase()})</span></div>`) : html`<span class="muted">none</span>`}</td>
           <td class="mono small">${l.latitude !== null ? `${l.latitude.toFixed(4)}, ${l.longitude.toFixed(4)}` : "—"}</td>
-          <td>${l.active_incidents ? html`<span class="badge bad">${l.active_incidents}</span>` : html`<span class="muted">0</span>`}</td></tr>`;
-      }) : html`<tr><td colspan="4" class="empty">No locations yet.</td></tr>`}</tbody></table>`);
+          <td>${l.active_incidents ? html`<span class="badge bad">${l.active_incidents}</span>` : html`<span class="muted">0</span>`}</td>
+          ${isAdmin ? html`<td><button type="button" class="btn sm" data-edit-loc="${l.id}">${l.latitude !== null ? "Edit" : "Set on map"}</button></td>` : ""}</tr>`;
+      }) : html`<tr><td colspan="${isAdmin ? 5 : 4}" class="empty">No locations yet.</td></tr>`}</tbody></table>`);
   }
 
   // ------------------------------------------------------------ data loop
@@ -527,26 +549,19 @@ export async function render(root, { param }) {
       if (inc) { st.view = "active"; st.f.status = "ACTIVE"; st.sel = inc.id; await reload(); }
       return;
     }
-    if (t.closest("#add-loc")) {
-      const d = await modalForm("Add location", html`
-        <div class="field"><label>Name</label><input name="name" required maxlength="120"></div>
-        <div class="field"><label>Address</label><input name="address" maxlength="255"></div>
-        <div class="form-grid"><div class="field"><label>Latitude</label><input name="latitude" type="number" step="any" min="-90" max="90"></div>
-        <div class="field"><label>Longitude</label><input name="longitude" type="number" step="any" min="-180" max="180"></div></div>`, "Create");
-      if (!d) return;
-      try {
-        await api.createLocation({ name: d.name, address: d.address || null,
-          latitude: d.latitude === "" ? null : Number(d.latitude), longitude: d.longitude === "" ? null : Number(d.longitude) });
-        toast("Location created", "success");
-        st.fitted = false;
-        reload();
-      } catch (err) { errorToast(err); }
+    const el = t.closest("#add-loc,[data-edit-loc]");
+    if (el) {
+      const loc = el.dataset.editLoc ? locOf(Number(el.dataset.editLoc)) : null;
+      const saved = await locationDialog({ loc, others: st.data.locations });
+      if (!saved) return;
+      await reload();
+      if (saved.latitude !== null) select({ kind: "location", id: saved.id }, { centre: true });
     }
   });
   $("#map-cams", root).addEventListener("change", (e) => {
     st.showCams = e.target.checked;
     localStorage.setItem(CAM_KEY, st.showCams ? "on" : "off");
-    if (st.map) { if (st.showCams) st.camLayer.addTo(st.map); else st.camLayer.remove(); }
+    if (st.map) { if (st.showCams) st.camLayer.addTo(st.map); else st.camLayer.remove(); }   // coverage rings follow (redrawn without cameras)
     reload();
   });
 

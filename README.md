@@ -183,6 +183,12 @@ no WebSocket/SSE) by updating panels in place, so the map is never rebuilt:
   or "No active incidents detected." when there is none;
 - **+ Report incident** (operators) on the Overview map and the Map page: choose hazard, severity, location and
   optional camera; it is stored as a MANUAL incident (`POST /api/v1/incidents`) and appears on the map at once;
+- **Locations map** (`#/map`): street / dark / satellite base maps; layer switcher overlays for an **incident
+  heatmap** (density weighted by severity) and **camera coverage** rings (an illustrative 150 m radius; real fields of
+  view are not stored). A location with more than five active incidents pins the four most severe and folds the rest
+  into a **+N** bubble that lists them all. Admins add or **edit / move** a location in a map dialog: search an address
+  (OpenStreetMap Nominatim, queried only on search or pin placement), click the map or drag the pin, or use the
+  device's location; saved with `POST /api/v1/locations` / `PUT /api/v1/locations/{id}` (audited);
 - camera monitoring tiles, recent incidents, unacknowledged alerts and analytics (by hazard, by severity,
   14-day trend, per-camera activity). A new incident adds its marker, updates counts and panels, raises a
   toast and highlights its camera.

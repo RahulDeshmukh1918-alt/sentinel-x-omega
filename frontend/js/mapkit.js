@@ -74,12 +74,24 @@ export function loadLeaflet() {
       css.rel = "stylesheet"; css.href = "/vendor/leaflet/leaflet.css"; document.head.append(css);
       const js = document.createElement("script");
       js.src = "/vendor/leaflet/leaflet.js";
-      js.onload = () => (window.L ? resolve(window.L) : reject(new Error("Leaflet did not initialise")));
+      js.onload = () => (window.L ? resolve(patchLeaflet(window.L)) : reject(new Error("Leaflet did not initialise")));
       js.onerror = () => { leafletLoading = null; reject(new Error("could not load /vendor/leaflet/leaflet.js")); };
       document.head.append(js);
     });
   }
   return leafletLoading;
+}
+
+/** Leaflet focuses the map on the first mousedown (for keyboard panning) and then restores only the *window* scroll.
+ *  This dashboard scrolls <body>, so focusing a map that extends below the fold scrolled the page mid-click: the
+ *  mouseup landed elsewhere and the first click on any marker was lost. Focus without scrolling instead. */
+function patchLeaflet(L) {
+  const kb = L.Map.Keyboard && L.Map.Keyboard.prototype;
+  if (kb && !kb.__sxNoScroll) {
+    kb._onMouseDown = function onMouseDown() { if (!this._focused) this._map._container.focus({ preventScroll: true }); };
+    kb.__sxNoScroll = true;
+  }
+  return L;
 }
 
 export const camState = (c) => c.monitoring_job_id ? ["monitoring", "Monitoring"] : c.status === "ONLINE" ? ["online", "Online"]
@@ -240,4 +252,53 @@ export async function reportIncidentDialog({ locationId = null, cameraId = null 
     toast(`${incId(inc.id)} reported and placed on the map`, "success");
     return inc;
   } catch (err) { errorToast(err); return null; }
+}
+
+/** Incident heatmap as a Leaflet layer (no extra library): each point is a soft radial blob weighted 0..1; the summed
+ *  intensity is coloured from cool cyan through yellow to red. Redrawn after every pan/zoom. ``setPoints`` replaces
+ *  the data; points are [lat, lng, weight]. */
+export function createHeatLayer(L, { radius = 46, minOpacity = 0.06 } = {}) {
+  const ramp = (() => {                       // 256-entry RGB lookup for intensity -> colour
+    const c = document.createElement("canvas"); c.width = 256; c.height = 1;
+    const g = c.getContext("2d"), grad = g.createLinearGradient(0, 0, 256, 0);
+    for (const [at, col] of [[0, "#0b3a5a"], [0.25, "#22c3e6"], [0.5, "#5cf0cb"], [0.68, "#f2d230"], [0.84, "#ff9f1c"], [1, "#ff3b47"]]) grad.addColorStop(at, col);
+    g.fillStyle = grad; g.fillRect(0, 0, 256, 1);
+    return g.getImageData(0, 0, 256, 1).data;
+  })();
+  const Heat = L.Layer.extend({
+    initialize(points) { this._pts = points || []; },
+    setPoints(points) { this._pts = points || []; if (this._map) this._draw(); return this; },
+    onAdd(map) {
+      this._canvas = L.DomUtil.create("canvas", "sx-heat leaflet-zoom-hide");
+      map.getPanes().overlayPane.append(this._canvas);
+      map.on("moveend zoomend resize viewreset", this._draw, this);
+      this._draw();
+    },
+    onRemove(map) { map.off("moveend zoomend resize viewreset", this._draw, this); L.DomUtil.remove(this._canvas); this._canvas = null; },
+    _draw() {
+      const map = this._map, cv = this._canvas;
+      if (!map || !cv) return;
+      const size = map.getSize();
+      L.DomUtil.setPosition(cv, map.containerPointToLayerPoint([0, 0]));
+      cv.width = size.x; cv.height = size.y;
+      const g = cv.getContext("2d", { willReadFrequently: true });
+      if (!this._pts.length || !size.x || !size.y) return;
+      const r = Math.round(radius * Math.min(1.6, Math.max(0.6, (map.getZoom() - 9) / 4)));   // bigger blobs when zoomed in
+      for (const [lat, lng, w] of this._pts) {
+        const p = map.latLngToContainerPoint([lat, lng]);
+        if (p.x < -r || p.y < -r || p.x > size.x + r || p.y > size.y + r) continue;
+        const grad = g.createRadialGradient(p.x, p.y, 0, p.x, p.y, r);
+        grad.addColorStop(0, `rgba(0,0,0,${Math.min(1, Math.max(minOpacity, w) * 0.55)})`);
+        grad.addColorStop(1, "rgba(0,0,0,0)");
+        g.fillStyle = grad; g.fillRect(p.x - r, p.y - r, r * 2, r * 2);
+      }
+      const img = g.getImageData(0, 0, size.x, size.y), d = img.data;
+      for (let i = 3; i < d.length; i += 4) {
+        const a = d[i]; if (!a) continue;
+        const j = a * 4; d[i - 3] = ramp[j]; d[i - 2] = ramp[j + 1]; d[i - 1] = ramp[j + 2]; d[i] = Math.min(235, 60 + a);
+      }
+      g.putImageData(img, 0, 0);
+    },
+  });
+  return new Heat([]);
 }
