@@ -647,3 +647,18 @@ html, body { overflow-x: hidden; }
 .lp-pin::before { content: ""; position: absolute; left: 1px; top: 0; width: 24px; height: 24px; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); background: #22c3e6; border: 2px solid #031018; box-sizing: border-box; }
 .lp-pin::after { content: ""; position: absolute; left: 9px; top: 8px; width: 8px; height: 8px; border-radius: 50%; background: #031018; }
 .field-error { color: #ff9f1c; font-size: 12.5px; }
+
+/* ---- "+N" list popup (Overview map) and its legend swatch ----------------------------------------------------- */
+.more-popup .leaflet-popup-content { margin: 10px 12px; }
+.more-pop ul { list-style: none; margin: 6px 0 0; padding: 0; max-height: 220px; overflow: auto; }
+.more-pop li + li { border-top: 1px solid rgba(255, 255, 255, 0.08); }
+.more-pop button { all: unset; box-sizing: border-box; display: flex; gap: 7px; align-items: center; width: 100%; padding: 5px 4px; font-size: 12px; cursor: pointer; border-radius: 5px; }
+.more-pop button:hover, .more-pop button:focus-visible { background: rgba(34, 195, 230, 0.14); outline: none; }
+.inc-dot { width: 9px; height: 9px; border-radius: 50%; flex: none; border: 2px solid; }
+.inc-dot.sev-CRITICAL { border-color: #ff7b80; background: #a6262b; } .inc-dot.sev-HIGH { border-color: #ffb070; background: #b45a14; }
+.inc-dot.sev-MEDIUM { border-color: #f3c46c; background: #94681c; } .inc-dot.sev-LOW { border-color: #b9c6da; background: #4a5870; }
+.inc-dot.resolved { opacity: 0.5; }
+.lg-more { display: inline-grid; place-items: center; min-width: 22px; height: 16px; padding: 0 3px; border-radius: 8px; font: 700 9.5px var(--mono, monospace); border: 1.5px solid #ff7b80; background: rgba(6, 11, 23, 0.92); color: #fff; }
+/* leaflet.css is injected after the app CSS, so its white popup wins at equal specificity: scope the dark theme here. */
+.leaflet-container .more-popup .leaflet-popup-content-wrapper, .leaflet-container .more-popup .leaflet-popup-tip { background: rgba(8, 14, 28, 0.97); color: #e6edf7; border: 1px solid rgba(255, 255, 255, 0.16); box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55); }
+.leaflet-container .more-popup a.leaflet-popup-close-button { color: #9fb0c8; }

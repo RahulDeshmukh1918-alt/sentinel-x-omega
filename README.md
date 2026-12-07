@@ -186,7 +186,8 @@ no WebSocket/SSE) by updating panels in place, so the map is never rebuilt:
 - **Locations map** (`#/map`): street / dark / satellite base maps; layer switcher overlays for an **incident
   heatmap** (density weighted by severity) and **camera coverage** rings (an illustrative 150 m radius; real fields of
   view are not stored). A location with more than five active incidents pins the four most severe and folds the rest
-  into a **+N** bubble that lists them all. Admins add or **edit / move** a location in a map dialog: search an address
+  into a **+N** bubble that lists them all. The **Overview** map has the same heatmap, coverage rings and **+N** bubbles
+  (there the bubble opens a list; picking an incident selects it). Admins add or **edit / move** a location in a map dialog: search an address
   (OpenStreetMap Nominatim, queried only on search or pin placement), click the map or drag the pin, or use the
   device's location; saved with `POST /api/v1/locations` / `PUT /api/v1/locations/{id}` (audited);
 - camera monitoring tiles, recent incidents, unacknowledged alerts and analytics (by hazard, by severity,

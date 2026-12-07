@@ -62,6 +62,16 @@ export function addMapTools(L, map, { fit, reset, focus }) {
 const PIN = 30, CAM = 24, SPREAD = 34;
 export const SEV_HEX = { CRITICAL: "#ff5a66", HIGH: "#ff9f1c", MEDIUM: "#f2d230", LOW: "#5cf0cb" };
 export const HAZARD_ORDER = ["FIRE", "SMOKE", "ROAD_ACCIDENT", "ELECTRICAL_SPARK", "PERSON_FALL"];
+export const OVERLAY_KEY = "sentinel.mapOverlays";   // heatmap / coverage on-off, shared by the Overview and Locations maps
+export const MAX_PINS = 5;                            // more incidents than this at one location: top 4 pins + a "+N" bubble
+export const COVERAGE_M = 150;                        // illustrative camera coverage radius (m); real fields of view are not stored
+export const SEV_WEIGHT = { CRITICAL: 1, HIGH: 0.75, MEDIUM: 0.5, LOW: 0.3 };
+/** Saved overlay choice ({heat, cov}); both default to on. */
+export function overlayPrefs() {
+  let ov = {};
+  try { ov = JSON.parse(localStorage.getItem(OVERLAY_KEY) || "{}") || {}; } catch { ov = {}; }
+  return { heat: ov.heat !== false, cov: ov.cov !== false };
+}
 const CAMERA_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8a2 2 0 012-2h2.5l1.5-2h6l1.5 2H19a2 2 0 012 2v10a2 2 0 01-2 2H5a2 2 0 01-2-2z"/><circle cx="12" cy="13" r="3.5"/></svg>';
 
 let leafletLoading = null;
@@ -112,6 +122,8 @@ export function legendHtml() {
   return `<div class="map-legend-row">${HAZARD_ORDER.map((h) => `<span>${hazardIcon(h, 13)} ${escapeHtml(label(h))}</span>`).join("")}</div>
     <div class="map-legend-row"><span><i class="lg sev-CRITICAL"></i>Critical</span><span><i class="lg sev-HIGH"></i>High</span><span><i class="lg sev-MEDIUM"></i>Medium</span><span><i class="lg sev-LOW"></i>Low</span>
     <span><i class="lg resolved"></i>Resolved (faded)</span><span><i class="lg cam-online"></i>Camera online</span><span><i class="lg cam-offline"></i>Offline</span><span><i class="lg cam-unknown"></i>Not started</span></div>
+    <div class="map-legend-row"><span><i class="lg heat"></i>Heatmap · incident density × severity</span><span><i class="lg cov"></i>Coverage · illustrative ${COVERAGE_M} m</span>
+      <span><b class="lg-more">+N</b>More incidents here (click to list)</span><span class="muted small">Toggle layers in the map's layer menu.</span></div>
     <div class="map-legend-row muted small">Cameras are <b>illustrative demo placements</b> (stored coordinates), not real CCTV installations.</div>`;
 }
 
@@ -126,8 +138,17 @@ export class LiveMap {
     this.locLayer = L.layerGroup().addTo(this.map);
     this.incLayer = L.layerGroup().addTo(this.map);
     this.resLayer = L.layerGroup().addTo(this.map);
+    this.heat = createHeatLayer(L);
+    this.covLayer = L.layerGroup();
+    this.overlays = overlayPrefs();
+    if (this.overlays.heat) this.heat.addTo(this.map);
+    if (this.overlays.cov) this.covLayer.addTo(this.map);
+    const named = { "Incident heatmap": "heat", "Camera coverage (illustrative)": "cov" };
+    const remember = (e, on) => { const k = named[e.name]; if (k) { this.overlays[k] = on; localStorage.setItem(OVERLAY_KEY, JSON.stringify(this.overlays)); } };
+    this.map.on("overlayadd", (e) => remember(e, true)).on("overlayremove", (e) => remember(e, false));
     addBaseLayers(L, this.map, { onOk: () => this.onTiles && this.onTiles(true), onErr: () => { this.tileErr = (this.tileErr || 0) + 1; if (this.onTiles) this.onTiles(false); },
-      overlays: { "Demo cameras": this.camLayer, "Active incidents": this.incLayer, "Resolved incidents": this.resLayer } });
+      overlays: { "Demo cameras": this.camLayer, "Active incidents": this.incLayer, "Resolved incidents": this.resLayer,
+        "Incident heatmap": this.heat, "Camera coverage (illustrative)": this.covLayer } });
     addMapTools(L, this.map, { fit: () => this.fitCameras(), reset: () => this.resetView(), focus: () => this.focusSelected() });
     if (window.ResizeObserver) { this.ro = new ResizeObserver(() => this.invalidate()); this.ro.observe(this.el); }
     return this;
@@ -139,8 +160,11 @@ export class LiveMap {
     const L = window.L;
     this.last = { incidents, cameras, locations };
     this.sel = { selectedId, highlightCam: highlightCam || trackCam };
-    this.camLayer.clearLayers(); this.locLayer.clearLayers(); this.incLayer.clearLayers(); this.resLayer.clearLayers(); this.markers.clear();
+    this.camLayer.clearLayers(); this.locLayer.clearLayers(); this.incLayer.clearLayers(); this.resLayer.clearLayers(); this.covLayer.clearLayers(); this.markers.clear();
     const located = locations.filter((l) => l.latitude !== null && l.latitude !== undefined && l.longitude !== null);
+    const locById = new Map(located.map((l) => [l.id, l]));
+    this.heat.setPoints(incidents.filter((i) => showResolved || !isResolved(i)).map((i) => { const l = locById.get(i.location_id);
+      return l ? [l.latitude, l.longitude, (SEV_WEIGHT[i.severity] || 0.3) * (isResolved(i) ? 0.45 : 1)] : null; }).filter(Boolean));
     for (const l of located) {
       const at = [l.latitude, l.longitude];
       L.marker(at, { icon: L.divIcon({ className: "", iconSize: [12, 12], iconAnchor: [6, 6], html: '<div class="loc-pin"></div>' }), keyboard: false, title: l.name, zIndexOffset: -200 })
@@ -151,6 +175,7 @@ export class LiveMap {
         const dx = Math.cos(a) * SPREAD, dy = Math.sin(a) * SPREAD;
         const [cls, text] = camState(c);
         const hl = highlightCam === c.id;
+        L.circle(this.camLatLng(c, locations) || at, { radius: COVERAGE_M, className: `cov-ring cov-${cls}${hl ? " sel" : ""}`, interactive: false }).addTo(this.covLayer);
         const m = L.marker(at, {
           icon: L.divIcon({ className: "", iconSize: [CAM, CAM], iconAnchor: [CAM / 2 - dx, CAM / 2 - dy], html: `<div class="cam-pin cam-${cls}${hl ? " sel" : ""}" data-cam="${c.id}">${CAMERA_SVG}</div>` }),
           keyboard: true, title: `${camCode(c.id)} ${c.name} · ${text}`, zIndexOffset: 50,
@@ -159,8 +184,30 @@ export class LiveMap {
       });
       const incs = incidents.filter((i) => i.location_id === l.id && (showResolved || !isResolved(i)))
         .sort((a, b) => SEV_RANK[b.severity] - SEV_RANK[a.severity] || new Date(b.last_detection_at) - new Date(a.last_detection_at));
-      incs.forEach((i, k) => {
-        const a = incs.length === 1 ? 0 : -Math.PI / 2 + (Math.PI * k) / (incs.length - 1);
+      // Crowded location: the MAX_PINS - 1 most severe pins (the selected incident always among them) plus a "+N" bubble
+      // whose popup lists the rest; picking one there selects it like a pin click.
+      let shown = incs, rest = [];
+      if (incs.length > MAX_PINS) {
+        const sel = incs.find((i) => i.id === selectedId);
+        shown = incs.filter((i) => i !== sel).slice(0, sel ? MAX_PINS - 2 : MAX_PINS - 1);
+        if (sel) shown.unshift(sel);
+        rest = incs.filter((i) => !shown.includes(i));
+        const a = Math.PI / 2, dx = Math.cos(a) * SPREAD, dy = Math.sin(a) * SPREAD;
+        const sev = rest.reduce((w, i) => (SEV_RANK[i.severity] > SEV_RANK[w] ? i.severity : w), "LOW");
+        const list = `<div class="map-pop more-pop"><b>${escapeHtml(l.name)}</b><div class="muted small">${incs.length} incidents here · ${rest.length} not pinned</div>
+          <ul>${rest.map((i) => `<li><button type="button" data-more-inc="${i.id}"><span class="inc-dot sev-${i.severity}${isResolved(i) ? " resolved" : ""}"></span>${escapeHtml(incId(i.id))} · ${escapeHtml(label(i.incident_type))} · ${escapeHtml(label(i.severity))}${isResolved(i) ? " (resolved)" : ""}</button></li>`).join("")}</ul></div>`;
+        L.marker(at, {
+          icon: L.divIcon({ className: "", iconSize: [PIN, PIN], iconAnchor: [PIN / 2 - dx, PIN / 2 - dy], html: `<div class="inc-more sev-${sev}" data-more="${l.id}">+${rest.length}</div>` }),
+          keyboard: true, title: `${l.name}: ${rest.length} more incident(s) — click to list`, zIndexOffset: 120,
+        }).bindPopup(list, { offset: [dx, dy - PIN / 2], maxWidth: 300, className: "more-popup" })
+          .on("popupopen", (e) => {
+            const el = e.popup.getElement();
+            if (el) el.onclick = (ev) => { const b = ev.target.closest("[data-more-inc]"); if (b) { this.map.closePopup(); this.onSelect(Number(b.dataset.moreInc)); } };
+          }).addTo(this.incLayer);
+      }
+      const slots = rest.length ? MAX_PINS : shown.length;
+      shown.forEach((i, k) => {
+        const a = slots === 1 ? 0 : -Math.PI / 2 + (Math.PI * k) / (slots - 1);
         const dx = Math.cos(a) * SPREAD, dy = Math.sin(a) * SPREAD;
         const sel = selectedId === i.id;
         const m = L.marker(at, {

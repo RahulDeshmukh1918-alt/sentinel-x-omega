@@ -6,7 +6,7 @@
 //                 coloured by the worst severity seen there (all statuses, so resolved ones count too).
 // Clicking a pin, camera or hotspot shows it in the side panel without leaving the map. Everything comes
 // from the API and refreshes every 5 s. Street tiles need internet; markers are placed by stored coordinates.
-import { addBaseLayers, addMapTools, createHeatLayer, loadLeaflet, PUNE, reportIncidentDialog } from "../js/mapkit.js";
+import { addBaseLayers, addMapTools, COVERAGE_M, createHeatLayer, loadLeaflet, MAX_PINS, OVERLAY_KEY, overlayPrefs, PUNE, reportIncidentDialog, SEV_WEIGHT } from "../js/mapkit.js";
 import { locationDialog } from "../js/locpicker.js";
 import { GoogleLiveMap } from "../js/gmap.js";
 import { api, session } from "../js/api.js";
@@ -24,10 +24,6 @@ const SEV_HEX = { CRITICAL: "#ef4b52", HIGH: "#f08a2c", MEDIUM: "#e9b949", LOW: 
 const VIEWS = [["active", "Active"], ["7", "Last 7 days"], ["30", "Last 30 days"]];
 const VIEW_KEY = "sentinel.mapView";
 const CAM_KEY = "sentinel.mapCameras";
-const OVERLAY_KEY = "sentinel.mapOverlays";
-const MAX_PINS = 5;          // a location with more incidents shows the most severe few plus a "+N" bubble
-const COVERAGE_M = 150;     // illustrative camera coverage radius (metres); real fields of view are not stored
-const SEV_WEIGHT = { CRITICAL: 1, HIGH: 0.75, MEDIUM: 0.5, LOW: 0.3 };
 const CAMERA_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8a2 2 0 012-2h2.5l1.5-2h6l1.5 2H19a2 2 0 012 2v10a2 2 0 01-2 2H5a2 2 0 01-2-2z"/><circle cx="12" cy="13" r="3.5"/></svg>';
 
 const sourceTag = (c) => (c.source_type === "FILE" ? "demo clip" : c.source_type === "WEBCAM" ? "webcam" : "RTSP stream");
@@ -128,9 +124,7 @@ export async function render(root, { param }) {
       .setView([18.5, 73.85], 12);
     st.heat = createHeatLayer(L);
     st.covLayer = L.layerGroup();
-    let ov = {};
-    try { ov = JSON.parse(localStorage.getItem(OVERLAY_KEY) || "{}") || {}; } catch { ov = {}; }
-    st.overlays = { heat: ov.heat !== false, cov: ov.cov !== false };
+    st.overlays = overlayPrefs();
     const named = { "Incident heatmap": "heat", "Camera coverage (illustrative)": "cov" };
     addBaseLayers(L, st.map, { onOk: () => { st.tileOk += 1; showTileNote(); }, onErr: () => { st.tileErrors += 1; showTileNote(); },
       overlays: { "Incident heatmap": st.heat, "Camera coverage (illustrative)": st.covLayer } });
