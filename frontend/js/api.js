@@ -103,6 +103,7 @@ export const api = {
   deleteCamera: (id) => request("DELETE", `/cameras/${id}`),
   locations: () => request("GET", "/locations"),
   createLocation: (data) => request("POST", "/locations", { body: data }),
+  updateLocation: (id, data) => request("PUT", `/locations/${id}`, { body: data }),
 
   incidents: (query) => request("GET", "/incidents", { query }).then(learnIncidentCodes),
   incident: (id) => request("GET", `/incidents/${id}`),

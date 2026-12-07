@@ -13,7 +13,7 @@ from backend.app.core.errors import AppError, conflict, not_found
 from backend.app.core.validators import SourceValidationError, mask_credentials, safe_path_within, validate_source
 from backend.app.database.connection import get_db
 from backend.app.models import Camera, Incident, Location, User
-from backend.app.schemas.camera import CameraCreate, CameraOut, CameraUpdate, LocationCreate, LocationOut
+from backend.app.schemas.camera import CameraCreate, CameraOut, CameraUpdate, LocationCreate, LocationOut, LocationUpdate
 from backend.app.services.audit_service import AuditAgent
 from backend.app.services.demo_service import detection_method, video_info
 from backend.app.services.detection_service import DetectionJobManager
@@ -199,4 +199,35 @@ def create_location(body: LocationCreate, db: Session = Depends(get_db),
     AuditAgent(db).record("LOCATION_CREATED", "cameras", f"location '{loc.name}'", user_id=user.id,
                           entity_type="location", entity_id=loc.id)
     db.commit()
+    return loc
+
+
+@router.put("/locations/{location_id}", response_model=LocationOut, tags=["locations"])
+def update_location(location_id: int, body: LocationUpdate, db: Session = Depends(get_db),
+                    user: User = Depends(require_role(UserRole.ADMIN))):
+    loc = db.get(Location, location_id)
+    if loc is None:
+        raise not_found("location", location_id)
+    data = body.model_dump(exclude_unset=True)
+    if not data:
+        raise AppError(400, "NO_CHANGES", "request body contains no fields to update")
+    if ("latitude" in data) != ("longitude" in data) or (data.get("latitude") is None) != (data.get("longitude") is None):
+        raise AppError(422, "INVALID_COORDINATES", "send latitude and longitude together (both numbers, or both null)")
+    if "name" in data:
+        if data["name"] is None or not data["name"].strip():
+            raise AppError(422, "VALIDATION_ERROR", "name cannot be empty")
+        data["name"] = data["name"].strip()
+    if "address" in data:
+        data["address"] = (data["address"] or "").strip() or None
+    for key, value in data.items():
+        setattr(loc, key, value)
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        raise conflict("LOCATION_NAME_EXISTS", f"a location named '{data.get('name')}' already exists")
+    AuditAgent(db).record("LOCATION_UPDATED", "cameras", f"location {location_id} updated: {sorted(data)}",
+                          user_id=user.id, entity_type="location", entity_id=location_id)
+    db.commit()
+    db.refresh(loc)
     return loc

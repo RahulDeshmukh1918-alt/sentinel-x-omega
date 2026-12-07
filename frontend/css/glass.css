@@ -431,7 +431,9 @@ body { background: radial-gradient(1200px 600px at 20% -10%, #10151d, transparen
 .mapfilters select { min-height: 40px; min-width: 150px; }
 .mapbox { position: relative; border-radius: 12px; overflow: hidden; border: 1px solid var(--border); }
 .dmap-host { height: 560px; background: #0a1222; }
-.map-note { position: absolute; left: 10px; right: 10px; bottom: 10px; z-index: 500; padding: 8px 12px; border-radius: 10px; font-size: 12.5px; background: rgba(8, 14, 28, 0.92); border: 1px solid var(--border-strong); }
+/* A one-line strip along the top, clear of the zoom (left) and layers (right) controls. Set top AND bottom explicitly:
+   styles.css also styles .map-note, and one file pinning top while the other pins bottom stretched it over the whole map. */
+.map-note { position: absolute; top: 10px; bottom: auto; left: 54px; right: 64px; z-index: 500; padding: 8px 12px; border-radius: 10px; font-size: 12.5px; background: rgba(8, 14, 28, 0.92); border: 1px solid var(--border-strong); }
 .map-legend2 { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--text-dim); }
 .map-legend-row { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; }
 .map-legend-row span { display: inline-flex; align-items: center; gap: 6px; }
@@ -605,3 +607,43 @@ html, body { overflow-x: hidden; }
 .leaflet-host .inc-tag { display: none; }
 .leaflet-host .inc-pin:hover .inc-tag, .leaflet-host .inc-pin.focus .inc-tag { display: block; }
 .mapbox .map-note { top: auto; bottom: 28px; left: 10px; right: auto; max-width: min(520px, calc(100% - 80px)); font-size: 12px; padding: 6px 10px; }
+
+/* ---- Locations map: graphics layers -------------------------------------------------------------------------- */
+.inc-pin.sev-HIGH::after { content: ""; position: absolute; width: 30px; height: 30px; border-radius: 50%; border: 2px solid #ff9f1c; animation: pin-pulse 2.6s ease-out infinite; pointer-events: none; }
+.inc-pin.resolved.sev-HIGH::after { display: none; }
+@media (prefers-reduced-motion: reduce) { .inc-pin::after { animation: none !important; } }
+.inc-more { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; font: 700 11px var(--mono, monospace); color: #fff; cursor: pointer;
+  background: rgba(6, 11, 23, 0.92); border: 2px solid; box-shadow: 0 0 0 3px rgba(6, 11, 23, 0.5), 0 2px 8px rgba(0, 0, 0, 0.6); transition: transform 0.12s; }
+.inc-more:hover { transform: scale(1.12); }
+.inc-more.sev-CRITICAL { border-color: #ff7b80; } .inc-more.sev-HIGH { border-color: #ffb070; } .inc-more.sev-MEDIUM { border-color: #f3c46c; } .inc-more.sev-LOW { border-color: #b9c6da; }
+.inc-more.focus { outline: 3px solid var(--accent); outline-offset: 3px; }
+.sx-heat { position: absolute; pointer-events: none; mix-blend-mode: screen; }
+.cov-ring { stroke-width: 1.5; stroke-dasharray: 5 5; fill-opacity: 0.08; stroke: #8796ad; fill: #8796ad; }
+.cov-ring.cov-monitoring { stroke: #22c3e6; fill: #22c3e6; fill-opacity: 0.14; stroke-dasharray: none; }
+.cov-ring.cov-online { stroke: #5cf0cb; fill: #5cf0cb; }
+.cov-ring.cov-offline { stroke: #ff5a66; fill: #ff5a66; fill-opacity: 0.05; }
+.cov-ring.sel { stroke-width: 3; fill-opacity: 0.2; }
+.lg.heat { border: none; background: linear-gradient(90deg, #22c3e6, #f2d230, #ff3b47); width: 22px; border-radius: 6px; }
+.lg.cov { border: 1.5px dashed #5cf0cb; background: rgba(92, 240, 203, 0.12); }
+/* the provider notice is informational: keep it a compact chip rather than a full-width bar */
+.map-wrap > .map-note { right: auto; max-width: min(560px, calc(100% - 130px)); padding: 6px 10px; font-size: 12px; }
+
+/* ---- Location picker dialog ----------------------------------------------------------------------------------- */
+.modal.modal-wide { max-width: 780px; }
+.lp-form .btn-row { align-items: center; }
+.lp-form .btn-row .spacer { flex: 1; }
+.lp-search { display: flex; gap: 8px; align-items: center; }
+.lp-search input { flex: 1; min-width: 0; }
+.lp-results { list-style: none; margin: -4px 0 0; padding: 4px; border: 1px solid var(--border-strong); border-radius: 10px; background: rgba(8, 14, 28, 0.95); max-height: 180px; overflow: auto; }
+.lp-results li + li { border-top: 1px solid var(--border); }
+.lp-results button { all: unset; display: block; width: 100%; box-sizing: border-box; padding: 7px 8px; font-size: 12.5px; cursor: pointer; border-radius: 6px; }
+.lp-results button:hover, .lp-results button:focus-visible { background: rgba(34, 195, 230, 0.12); outline: none; }
+.lp-results li.muted { padding: 7px 8px; }
+.lp-map-wrap { position: relative; }
+.lp-map { height: 340px; border-radius: 10px; border: 1px solid var(--border); background: #0a1222; cursor: crosshair; }
+.lp-hint { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); z-index: 500; padding: 4px 10px; border-radius: 999px; font-size: 12px;
+  background: rgba(8, 14, 28, 0.9); border: 1px solid var(--border-strong); pointer-events: none; white-space: nowrap; }
+.lp-pin { width: 26px; height: 36px; position: relative; filter: drop-shadow(0 3px 4px rgba(0, 0, 0, 0.6)); cursor: grab; }
+.lp-pin::before { content: ""; position: absolute; left: 1px; top: 0; width: 24px; height: 24px; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); background: #22c3e6; border: 2px solid #031018; box-sizing: border-box; }
+.lp-pin::after { content: ""; position: absolute; left: 9px; top: 8px; width: 8px; height: 8px; border-radius: 50%; background: #031018; }
+.field-error { color: #ff9f1c; font-size: 12.5px; }

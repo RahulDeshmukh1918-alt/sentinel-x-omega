@@ -14,6 +14,14 @@ class LocationCreate(BaseModel):
     longitude: float | None = Field(default=None, ge=-180, le=180)
 
 
+class LocationUpdate(BaseModel):
+    """Partial update; send latitude and longitude together (null for both clears the position)."""
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    address: str | None = Field(default=None, max_length=255)
+    latitude: float | None = Field(default=None, ge=-90, le=90)
+    longitude: float | None = Field(default=None, ge=-180, le=180)
+
+
 class LocationOut(ORMModel):
     id: int
     name: str

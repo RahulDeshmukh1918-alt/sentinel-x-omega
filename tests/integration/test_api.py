@@ -68,6 +68,25 @@ def test_camera_crud_and_credential_masking(client, auth_headers):
     assert_error(client.get(f"{API}/cameras/{cam['id']}", headers=admin), 404, "CAMERA_NOT_FOUND")
 
 
+
+def test_location_update(client, auth_headers):
+    admin = auth_headers["ADMIN"]
+    loc = client.post(f"{API}/locations", json={"name": "Depot", "latitude": 18.5, "longitude": 73.8}, headers=admin).json()
+    client.post(f"{API}/locations", json={"name": "Taken"}, headers=admin)
+    url = f"{API}/locations/{loc['id']}"
+    res = client.put(url, headers=admin, json={"name": " Depot North ", "address": "Baner Rd", "latitude": 18.56, "longitude": 73.79})
+    assert res.status_code == 200, res.text
+    assert res.json() | {"created_at": None} == {"id": loc["id"], "name": "Depot North", "address": "Baner Rd",
+                                                 "latitude": 18.56, "longitude": 73.79, "created_at": None}
+    assert client.put(url, headers=admin, json={"latitude": None, "longitude": None}).json()["latitude"] is None
+    assert_error(client.put(url, headers=admin, json={"latitude": 18.5}), 422, "INVALID_COORDINATES")
+    assert_error(client.put(url, headers=admin, json={"latitude": 18.5, "longitude": None}), 422, "INVALID_COORDINATES")
+    assert_error(client.put(url, headers=admin, json={"latitude": 95, "longitude": 73}), 422, "VALIDATION_ERROR")
+    assert_error(client.put(url, headers=admin, json={}), 400, "NO_CHANGES")
+    assert_error(client.put(url, headers=admin, json={"name": "Taken"}), 409, "LOCATION_NAME_EXISTS")
+    assert_error(client.put(f"{API}/locations/999", headers=admin, json={"name": "x"}), 404, "LOCATION_NOT_FOUND")
+    assert_error(client.put(url, headers=auth_headers["OPERATOR"], json={"name": "x"}), 403, "FORBIDDEN")
+
 @pytest.mark.parametrize("payload,code", [
     ({"name": "x", "source_type": "WEBCAM", "source_uri": "abc"}, "INVALID_CAMERA_SOURCE"),
     ({"name": "x", "source_type": "FILE", "source_uri": "../../etc/passwd.mp4"}, "INVALID_CAMERA_SOURCE"),
