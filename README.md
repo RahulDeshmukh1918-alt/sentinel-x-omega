@@ -399,7 +399,8 @@ incident on V4 (real road footage), so cameras playing it check road accidents o
 their own scenario's hazard); re-run that way, the same footage gave one road-accident incident and no fire.
 
 The computer-generated crash is rejected by the classifier (trained on real CCTV), so a camera playing
-`synthetic_accident_demo.mp4` (`ACCIDENT_CLASSIFIER_SKIP_SOURCES`) runs on the motion heuristic alone.
+`synthetic_accident_demo.mp4` or `.webm` (the seven-camera demo's fallback; `ACCIDENT_CLASSIFIER_SKIP_SOURCES`) runs
+on the motion heuristic alone.
 Uploads and every other camera use the classifier. Each job reports `accident_classifier_used`, and the
 Monitoring feed shows `demo detector + classifier` or `demo detector`.
 
