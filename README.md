@@ -529,7 +529,8 @@ Test plan, coverage of each requirement and the execution record:
 * Task queue (e.g. Celery/RQ) and PostgreSQL for many concurrent cameras; Alembic migrations.
 * WebSocket push updates and an MJPEG/WebRTC live view.
 * Encrypted credential storage, refresh tokens, login throttling, user-admin UI.
-* Real map tiles (Leaflet + OpenStreetMap) and GIS layers.
+* External GIS data layers on the existing incident map (e.g. road network, hospitals, fire stations) and
+  real camera fields of view in place of the illustrative 150 m coverage circles.
 * Verified notification channels (SMS/e-mail) with human approval, and only through
   officially sanctioned integrations for any dispatch.
 
