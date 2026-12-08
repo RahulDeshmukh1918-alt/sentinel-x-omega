@@ -539,7 +539,7 @@ Test plan, coverage of each requirement and the execution record:
 |---|---|
 | Rahul Deshmukh | 21 |
 | Vaishnavi Bhamare | 12 |
-| Mandar Shubhekar | 147 |
+| Mandar Subhekaar | 147 |
 
 Project guide: **Prof. Smita Chavan** · Department of Computer Engineering · 2026–2027
 
