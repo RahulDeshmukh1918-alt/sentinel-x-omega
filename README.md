@@ -124,6 +124,9 @@ sentinel-x-omega/
 └── tests/                    # unit/, integration/, system/
 ```
 
+Each top-level folder has its own README explaining its contents. List them with
+`python scripts/readme.py` and print one with `python scripts/readme.py <folder>` (or `all`).
+
 Changes from the suggested structure: `ai/video_source.py` (camera/file input),
 `services/pipeline.py` (DB-free orchestrator), `services/incident_workflow.py` (DB sink),
 `services/response_service.py` and `audit_service.py` (separate agents), `api/v1/auth.py`
