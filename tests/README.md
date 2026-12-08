@@ -16,5 +16,15 @@ pytest -m "not slow"      # skip slow tests
 | `integration/` | Database models, incident/alert services, operator workflow, REST API, detection API, demo cameras |
 | `system/` | Camera → detection → incident → alert → dashboard end to end; `scripts/run_demo.py`; files shipped in `frontend/` |
 
-`conftest.py` holds the shared fixtures (temporary database, test client, users).
+`conftest.py` holds the shared fixtures:
+
+| Fixture | Provides |
+|---|---|
+| `sample_video` | A synthetic 10 s fire clip (generated once per session) |
+| `settings` | Test settings pointing at a temporary directory |
+| `db_engine`, `db_session` | A fresh temporary database |
+| `create_user` | A factory that creates a user with a given role |
+| `client` | A FastAPI `TestClient` for the app |
+| `auth_headers` | Login headers for one user of each role |
+
 Test plan and execution record: [docs/testing/testing.md](../docs/testing/testing.md).
