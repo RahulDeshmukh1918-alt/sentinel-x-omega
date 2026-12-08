@@ -4,7 +4,7 @@
 |---|---|
 | `training/` | Dataset definition (`hazard_dataset.yaml`) and fine-tuning script |
 | `evaluation/` | Evaluation script; measured results are written to `evaluation/results/` |
-| `models/` | Put trained weights here (`hazard_yolo.pt`). Weights are git-ignored |
+| `models/` | Model weights (git-ignored): a trained `hazard_yolo.pt` goes here, as do the accident classifier files below |
 | `datasets/` | Local datasets (git-ignored; create it yourself) |
 
 ## Status
@@ -21,6 +21,22 @@ this project until `evaluate_model.py` has been run on a labelled test split.
 | mAP50 | not measured |
 | mAP50-95 | not measured |
 | Inference latency | not measured |
+
+## Accident classifier (installed separately)
+
+The team's road-accident classifier (from the earlier CCTVAccidentDetection project) is a second stage
+that confirms collision candidates from the demo motion heuristic. It is a trained model, but it is
+**not** the hazard model described above: it only scores road-accident candidates.
+
+```bash
+pip install -r requirements-accident.txt          # TensorFlow
+python scripts/setup/fetch_accident_classifier.py # -> ml/models/accident_ann.h5, densenet201_notop.h5 (hash-verified)
+```
+
+With TensorFlow and both files present it is used automatically (`ACCIDENT_CLASSIFIER=auto`; set `off` to
+disable). Scores of 0.84 or higher count as an accident (`ACCIDENT_CLASSIFIER_THRESHOLD`).
+`GET /api/v1/detection/status` reports whether it is `ACTIVE`, `OFF` or `UNAVAILABLE`. Details: the
+"Team accident classifier" section of the root README.
 
 ## Why a stock COCO model is not enough
 
