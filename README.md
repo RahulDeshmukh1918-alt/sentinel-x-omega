@@ -7,8 +7,8 @@ B.E. Computer Engineering project · Academic Year 2026–2027 · Guide: Prof. S
 > **Prototype status.** The full software workflow — video input → detection → temporal
 > validation → risk scoring → incident storage → response recommendation → dashboard
 > alerts → audit log — is implemented. **No trained hazard model is included yet**, so out
-> of the box the system runs clearly labelled *demo detectors* (a colour heuristic for
-> fire-like regions and a motion heuristic for vehicle collisions). Response actions are
+> of the box the system runs clearly labelled *demo detectors* (heuristics for fire-like colour,
+> vehicle collisions, smoke-like grey motion and spark-like flashes). Response actions are
 > **recommendations only**; nothing contacts an
 > emergency service. See [Project status](#20-project-status).
 
@@ -46,9 +46,9 @@ provided it is honest about its accuracy and keeps a human operator in control.
 | Hazard | Architecture | Detection available now |
 |---|---|---|
 | Fire | ✅ | **Demo heuristic only** (colour-based); trained model needed for real detection |
-| Smoke | ✅ | Requires trained model |
-| Road / vehicle accident | ✅ | **Demo heuristic only** (motion-based); works on the synthetic junction clip, not reliable on real CCTV — trained model needed |
-| Electrical spark | ✅ | Requires trained model |
+| Smoke | ✅ | **Demo heuristic only** (grey-motion); trained model needed for real detection |
+| Road / vehicle accident | ✅ | **Demo heuristic** (motion-based), optionally confirmed by the team accident classifier (section 14); not reliable on real CCTV — trained model needed |
+| Electrical spark | ✅ | **Demo heuristic only** (flash/flicker); trained model needed for real detection |
 | Person fall | ✅ | Requires trained model (pose-based approach recommended) |
 | Crowd panic | ❌ | Future extension |
 
@@ -96,7 +96,7 @@ called in sequence by an orchestrator — not autonomous AI agents. Details:
 | Computer vision | Python 3.11+, OpenCV, Ultralytics YOLO + PyTorch (optional, for trained models) |
 | Backend | FastAPI, Pydantic v2, SQLAlchemy 2.0, PyJWT, bcrypt |
 | Database | SQLite (prototype), PostgreSQL-compatible schema |
-| Frontend | HTML5, CSS3, vanilla JavaScript (ES modules), SVG charts — no build step, works offline |
+| Frontend | HTML5, CSS3, vanilla JavaScript (ES modules), SVG charts, Leaflet (vendored) — no build step; works offline except map tiles |
 | Testing | pytest, FastAPI TestClient (httpx) |
 
 ## 7. Repository structure
@@ -106,21 +106,22 @@ sentinel-x-omega/
 ├── README.md  LICENSE  .gitignore  .env.example  pytest.ini
 ├── requirements.txt          # core app + tests
 ├── requirements-ml.txt       # optional: ultralytics / torch
+├── requirements-accident.txt # optional: TensorFlow for the team accident classifier
 ├── backend/app/
 │   ├── main.py               # FastAPI app factory, error envelope, static dashboard
 │   ├── api/deps.py           # auth, roles, pagination dependencies
-│   ├── api/v1/               # health, auth, cameras(+locations), detection, incidents, alerts, dashboard, system
-│   ├── core/                 # config, enums, errors, logging, security, validators
+│   ├── api/v1/               # health (+map-config), auth, cameras (+locations), detection, incidents, alerts, dashboard, demo, system
+│   ├── core/                 # config, enums, errors, labels, logging, security, validators
 │   ├── models/               # SQLAlchemy models (one file per table)
 │   ├── schemas/              # Pydantic request/response models
-│   ├── services/             # risk, response, incident, alert, audit agents; pipeline; jobs
-│   ├── ai/                   # video_source, preprocessor, detector, postprocessor
+│   ├── services/             # risk, response, incident, alert, audit agents; pipeline; jobs; demo
+│   ├── ai/                   # video_source, preprocessor, detector, postprocessor, accident_classifier
 │   └── database/connection.py
-├── frontend/                 # index.html, incident-map.html (standalone), css/ (styles, glass), js/ (app, api, dashboard, mapkit, ui, demo-data), pages/
+├── frontend/                 # index.html, incident-map.html (standalone), css/ (styles, glass), js/ (app, api, actions, dashboard, ui, mapkit, gmap, locpicker, demo-data), pages/, vendor/leaflet/
 ├── ml/                       # training/, evaluation/, models/ (weights, git-ignored)
-├── data/                     # sample_videos/, test_data/, uploads/ (contents git-ignored)
+├── data/                     # sample_videos/, test_data/, uploads/, evidence/ (contents git-ignored)
 ├── docs/                     # architecture/, api/, database/, testing/
-├── scripts/                  # run_demo.py, setup/{init_db,create_admin,seed_demo,generate_sample_video,generate_accident_video,generate_hazard_videos,fetch_real_clips}.py
+├── scripts/                  # run_demo.py, eval_videos.py, readme.py, setup/{init_db,create_admin,seed_demo,generate_sample_video,generate_accident_video,generate_hazard_videos,fetch_real_clips,fetch_accident_classifier}.py
 └── tests/                    # unit/, integration/, system/
 ```
 
@@ -299,7 +300,7 @@ test browser, so it was left out rather than shipped untested. Any future public
 and in the API separate from SENTINEL-X detections.
 
 Pages (layout follows the design-review deck): Overview · Live Monitoring · Incidents ·
-Incident detail · Alerts (alert desk) · Cameras (camera network) · Response (response guide) ·
+Incident detail · Alerts (alert desk) · Cameras (camera network) · Camera detail · Response (response guide) ·
 Analytics · System Logs (audit trail) · Locations · Settings.
 
 If port 8000 is already used on your machine, start on another port, e.g.
@@ -312,13 +313,14 @@ curl examples: [docs/api/api.md](docs/api/api.md).
 
 | Area | Endpoints |
 |---|---|
-| Health | `GET /api/v1/health` |
+| Health | `GET /api/v1/health`, `GET /api/v1/map-config` |
 | Auth | `POST /api/v1/auth/login`, `GET /api/v1/auth/me` |
-| Cameras | `GET/POST /api/v1/cameras`, `GET/PUT/DELETE /api/v1/cameras/{id}`, `GET/POST /api/v1/locations` |
+| Cameras | `GET/POST /api/v1/cameras`, `GET/PUT/DELETE /api/v1/cameras/{id}`, `GET /cameras/{id}/video`, `GET/POST /api/v1/locations`, `PUT /locations/{id}` |
 | Detection | `GET /detection/status`, `POST /detection/analyze`, `POST /detection/start`, `POST /detection/stop`, `GET /detection/jobs/{id}`, `GET /detection/jobs/{id}/snapshot` |
 | Incidents | `GET/POST /api/v1/incidents`, `GET/PATCH /api/v1/incidents/{id}`, `PATCH /incidents/{id}/response-actions/{action_id}`, `GET /incidents/{id}/evidence` |
 | Alerts | `GET /api/v1/alerts`, `PATCH /api/v1/alerts/{id}/acknowledge` |
 | Dashboard | `GET /api/v1/dashboard/summary` |
+| Demo | `GET /api/v1/demo/status`, `POST /demo/seed`, `POST /demo/start`, `POST /demo/stop`, `POST /demo/reset` |
 | System | `GET /api/v1/system/config`, `GET /api/v1/system/logs` |
 
 ## 13. Database schema overview
@@ -345,7 +347,7 @@ Tables: `users`, `locations`, `cameras`, `incidents`, `detections`, `alerts`,
 | `ACCIDENT_CLASSIFIER_PATH` / `ACCIDENT_DENSENET_PATH` | `ml/models/accident_ann.h5` / `densenet201_notop.h5` | local model files (git-ignored) |
 | `ACCIDENT_CLASSIFIER_THRESHOLD` | 0.84 | minimum classifier score (value from the original project) |
 | `ACCIDENT_CLASSIFIER_SKIP_CAMERAS` | *(empty)* | camera names (comma-separated) monitored without the classifier |
-| `ACCIDENT_CLASSIFIER_SKIP_SOURCES` | `synthetic_accident_demo.mp4` | FILE camera clips (comma-separated) played without the classifier |
+| `ACCIDENT_CLASSIFIER_SKIP_SOURCES` | `synthetic_accident_demo.mp4,synthetic_accident_demo.webm` | FILE camera clips (comma-separated) played without the classifier |
 | `CAMERA_HAZARDS` | `Highway Junction=ROAD_ACCIDENT` | hazards a camera checks when started without an explicit choice (`Name=HAZARD[,HAZARD]; Name=…`); other cameras check everything. The default names the camera from older demo versions; the seven demo cameras (CAM-001…007) always check only their own scenario's hazard |
 
 ### Team accident classifier (optional second stage)
@@ -422,11 +424,11 @@ parameters, not validated predictions**. To train a real model see [ml/README.md
 **Dashboard demo**
 
 1. Complete steps 9–10 (including `seed_demo.py`). Keep `FILE_PLAYBACK_REALTIME=true` from
-   `.env.example` so the 12-second sample plays at its own speed, like a live feed.
+   `.env.example` so the 16-second clip plays at its own speed, like a live feed.
 2. Open http://localhost:8000 and sign in as an OPERATOR or ADMIN. The status bar shows
-   **System online · AI detection idle · Demo mode**; the sidebar shows **Simulation mode**.
-3. **Live Monitoring** → **Start** on CAM-001 (Pune Junction, a synthetic fire clip). The status bar switches to
-   *AI detection active* and the tile shows the analysed frames. The persistent flame-coloured blob is
+   **System online · Detector: demo heuristic**; the sidebar shows **DEMO MODE**.
+3. **Live Monitoring** → **Start** on CAM-001 (Pune Junction, a synthetic fire clip). The tile shows the
+   analysed frames. The persistent flame-coloured blob is
    confirmed as **one** FIRE incident (tagged *Demo*). It appears in the incident queue as HIGH and escalates to CRITICAL as evidence builds.
 4. Select it in the queue: severity, risk score, confidence, camera, suggested department, the
    **evidence frame** (the annotated frame that confirmed it) and the audit history are shown.
@@ -445,12 +447,12 @@ parameters, not validated predictions**. To train a real model see [ml/README.md
 1. **Live Monitoring** → **Start** on **CAM-003 Wakad Junction** (the team's real V4 CCTV clip, labelled as a
    prerecorded clip). The collision candidate is confirmed by the accident classifier at about 1.8 s. That becomes
    **one** ROAD_ACCIDENT incident (tagged *Demo*) with Ambulance / EMS and Traffic Police recommendations.
-2. Use the **All hazards / Fire / Road accident** filter on the incident queue. The same choice
+2. Use the hazard filter (**All hazards** or one hazard type) on the incident queue. The same choice
    applies on **Alerts** and the **Incident Map** (it is remembered in the browser). Filtering only
    changes what is shown.
 3. **Incident Map** (sidebar → Manage → *Locations*): a full-height street map (OpenStreetMap; needs internet for
    the tiles) with a side panel.
-   * **Active** view: each active incident at its camera's location — fire or car icon, colour =
+   * **Active** view: each active incident at its camera's location — an icon per hazard type, colour =
      severity, incident id (`INC-00001`) above the pin; uploads without a camera are drawn dashed
      (*approximate*). Clicking a pin shows the incident in the side panel without leaving the map:
      severity, status, risk, confidence, source, location, suggested department, the stored evidence
@@ -465,7 +467,7 @@ parameters, not validated predictions**. To train a real model see [ml/README.md
    camera page: source, location and coordinates, monitoring state, which detector runs (with or
    without the accident classifier), the last analysed frame and the camera's incident history with
    *show on map* links.
-5. **Analyse a video file**: pick *Detect: Road accident only* (or Fire, or all), optionally a
+5. **Analyse a video file**: pick *Detect: Road accident only* (or another single hazard, or *All supported hazards*), optionally a
    camera, or — with no camera — a **location**. The result panel shows the job's progress and only
    the incidents the pipeline actually confirmed (or *No incident confirmed*). Incidents from a
    camera-less upload are placed at the chosen location and marked **approximate**;
@@ -491,7 +493,7 @@ be ignored and a collision that must become exactly one road-accident incident.
 pytest                    # all tests
 pytest tests/unit         # pure logic (no DB/server)
 pytest tests/integration  # database, services, REST API
-pytest tests/system       # end-to-end pipeline and CLI
+pytest tests/system       # end-to-end pipeline, CLI demo, frontend assets
 ```
 
 Test plan, coverage of each requirement and the execution record:
@@ -500,7 +502,8 @@ Test plan, coverage of each requirement and the execution record:
 ## 17. Known limitations
 
 * No trained hazard model is included; accuracy figures do not exist yet.
-* The demo fire heuristic reacts to any bright orange/red region.
+* The demo fire heuristic reacts to any bright orange/red region. The smoke heuristic reacts to fog, steam, dust,
+  grey vehicles or lighting changes; the spark heuristic to welding, camera flashes, headlights and glints.
 * The demo collision heuristic only tracks moving blobs (it does not recognise vehicles). On 14 real
   CCTV clips (with the AABB stage) it flagged 8 of 12 accident clips — without verifying that it flagged
   the moment of the crash — and **both no-accident clips** (false alarms from traffic, trees, shadows).
@@ -552,7 +555,7 @@ Project guide: **Prof. Smita Chavan** · Department of Computer Engineering · 2
 |---|---|
 | Video input (file, webcam, RTSP), frame extraction, preprocessing | Implemented |
 | Detector interface, YOLO wrapper with class verification | Implemented — **no trained weights yet** |
-| Demo detectors (fire colour, collision motion) | Implemented — **demonstration only** |
+| Demo detectors (fire colour, collision motion, smoke grey-motion, spark flash) | Implemented — **demonstration only** |
 | Team accident classifier (DenseNet-201 + ANN, second stage for collision candidates) | Implemented, optional install — unit-tested; on the team's 12 real accident clips it confirmed 3 with 0 false alarms on 2 no-accident clips (docs/testing). **Not an accuracy evaluation** |
 | Incident map (OpenStreetMap, incidents and cameras at their locations, side panel, 7/30-day hotspots), hazard filters | Implemented — browser end-to-end run recorded in docs/testing |
 | Confidence filter, temporal validation, duplicate prevention | Implemented, unit-tested |
