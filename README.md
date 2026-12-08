@@ -346,7 +346,7 @@ Tables: `users`, `locations`, `cameras`, `incidents`, `detections`, `alerts`,
 | `ACCIDENT_CLASSIFIER_THRESHOLD` | 0.84 | minimum classifier score (value from the original project) |
 | `ACCIDENT_CLASSIFIER_SKIP_CAMERAS` | *(empty)* | camera names (comma-separated) monitored without the classifier |
 | `ACCIDENT_CLASSIFIER_SKIP_SOURCES` | `synthetic_accident_demo.mp4` | FILE camera clips (comma-separated) played without the classifier |
-| `CAMERA_HAZARDS` | `Highway Junction=ROAD_ACCIDENT` | hazards a camera checks when started without an explicit choice (`Name=HAZARD[,HAZARD]; Name=…`); other cameras check everything |
+| `CAMERA_HAZARDS` | `Highway Junction=ROAD_ACCIDENT` | hazards a camera checks when started without an explicit choice (`Name=HAZARD[,HAZARD]; Name=…`); other cameras check everything. The default names the camera from older demo versions; the seven demo cameras (CAM-001…007) always check only their own scenario's hazard |
 
 ### Team accident classifier (optional second stage)
 
@@ -392,8 +392,9 @@ Measured on one run (CPU, classifier active): a road accident was confirmed in e
 (V4 at 1.8 s, V7 at 6.5 s, V10 at 8.7 s into the clip). Same camera + hazard inside the de-dup window
 (`INCIDENT_DEDUP_WINDOW_SECONDS`, 300 s) means they update **one** incident. Analysis ran slower than
 real time (≈2 min for 33 s of footage, mostly V4). The demo fire-colour heuristic raised a false *Fire*
-incident on V4 (real road footage), so `CAMERA_HAZARDS` makes Highway Junction check road accidents
-only; re-run that way, the same footage gave one road-accident incident and no fire.
+incident on V4 (real road footage), so cameras playing it check road accidents only (this run used the
+`Highway Junction` camera from older demo versions, via `CAMERA_HAZARDS`; the seven demo cameras check only
+their own scenario's hazard); re-run that way, the same footage gave one road-accident incident and no fire.
 
 The computer-generated crash is rejected by the classifier (trained on real CCTV), so a camera playing
 `synthetic_accident_demo.mp4` (`ACCIDENT_CLASSIFIER_SKIP_SOURCES`) runs on the motion heuristic alone.
@@ -506,8 +507,9 @@ Test plan, coverage of each requirement and the execution record:
   It is a pipeline demonstration, not an accident detector.
 * With the team accident classifier as confirmation, the same 14 clips gave **no false alarms** but
   only **3 of 12** accident clips (V4, V7, V10). The classifier also rejects the computer-generated
-  junction clip, so the `Highway Junction` demo camera runs without it (heuristic only); uploading
-  that clip gives no incident while the classifier is active. Its crops come from motion blobs,
+  junction clip, so any camera playing it runs without the classifier (heuristic only;
+  `ACCIDENT_CLASSIFIER_SKIP_SOURCES`). In the seven-camera demo that means CAM-003 and CAM-006 when the
+  team's real clips are not installed. Uploading that clip gives no incident while the classifier is active. Its crops come from motion blobs,
   not the YOLO vehicle boxes the original project used, which likely costs recall. On a CPU the whole
   pipeline with the classifier was faster than real time on 10 of 14 clips and at most ~2.7× slower
   on busy scenes (measured on this development machine).
