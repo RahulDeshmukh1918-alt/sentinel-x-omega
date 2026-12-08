@@ -550,11 +550,12 @@ Project guide: **Prof. Smita Chavan** · Department of Computer Engineering · 2
 | Video input (file, webcam, RTSP), frame extraction, preprocessing | Implemented |
 | Detector interface, YOLO wrapper with class verification | Implemented — **no trained weights yet** |
 | Demo detectors (fire colour, collision motion) | Implemented — **demonstration only** |
+| Team accident classifier (DenseNet-201 + ANN, second stage for collision candidates) | Implemented, optional install — unit-tested; on the team's 12 real accident clips it confirmed 3 with 0 false alarms on 2 no-accident clips (docs/testing). **Not an accuracy evaluation** |
 | Incident map (OpenStreetMap, incidents and cameras at their locations, side panel, 7/30-day hotspots), hazard filters | Implemented — browser end-to-end run recorded in docs/testing |
 | Confidence filter, temporal validation, duplicate prevention | Implemented, unit-tested |
 | Risk assessment, response recommendation | Implemented, unit-tested — **parameters not validated** |
 | Incident / alert / audit persistence, REST API, JWT auth, roles | Implemented — integration tests written; see execution record |
-| Dashboard (11 pages, design-review layout) wired to the API; operator actions persisted and audited | Implemented — browser end-to-end run recorded in docs/testing |
+| Dashboard (10 sidebar pages plus incident and camera detail views, design-review layout) wired to the API; operator actions persisted and audited | Implemented — browser end-to-end run recorded in docs/testing |
 | External notifications / emergency dispatch | **Not implemented** (by design) |
 | Model accuracy evaluation | **Not done** — requires a trained model |
 
