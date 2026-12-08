@@ -22,7 +22,7 @@ AI/computer-vision-based hazard monitoring project. Verify features against the 
 - **Codex:** Repository inspection, coding, testing, and code review.
 - **Claude:** Research, documentation review, and technical feedback.
 
-## 2. Mandar Subhekar — Backend Developer
+## 2. Mandar Shubhekar — Backend Developer
 **Labels:** backend, api, database, testing
 
 ### Responsibilities
