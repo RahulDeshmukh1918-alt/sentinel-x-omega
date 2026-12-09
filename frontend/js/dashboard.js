@@ -79,7 +79,7 @@ export function hazardIcon(h, size = 16) {
 }
 
 /** Same special cases as backend/app/core/labels.py. */
-const TERM = { DEMO_HEURISTIC: "Demo detector", MANUAL_REPORT: "Manual report", INCIDENT_CREATED: "New incident", FALSE_ALARM: "False alarm", IN_PROGRESS: "Responding", OPEN: "Detected", UNDER_REVIEW: "Under review" };
+const TERM = { DEMO_HEURISTIC: "Demo detector", MANUAL_REPORT: "Manual report", INCIDENT_CREATED: "New incident", FALSE_ALARM: "Dismissed", IN_PROGRESS: "Responding", OPEN: "Detected", UNDER_REVIEW: "Under review" };
 export const label = (s) => HAZARD_LABEL[s] || TERM[s] || String(s ?? "").replace(/_/g, " ").toLowerCase().replace(/^\w/, (c) => c.toUpperCase());
 
 // ---------- formatters ----------

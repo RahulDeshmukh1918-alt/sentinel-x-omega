@@ -23,7 +23,7 @@ def list_alerts(status: AlertStatus | None = None, severity: Severity | None = N
                 incident_status: IncidentStatus | None = Query(None, description="status of the parent incident"),
                 hazard_type: HazardType | None = Query(None, description="hazard of the parent incident"),
                 lifecycle: Literal["ACTIVE", "ACKNOWLEDGED", "RESOLVED"] | None = Query(
-                    None, description="ACTIVE = unseen, ACKNOWLEDGED = seen but incident open, RESOLVED = incident closed"),
+                    None, description="ACTIVE = unseen, ACKNOWLEDGED = seen but the incident is still active, RESOLVED = incident closed"),
                 q: str | None = Query(None, max_length=100, description="incident/alert id, camera name or code"),
                 camera_id: int | None = Query(None, gt=0),
                 has_location: bool | None = Query(None, description="only alerts with / without coordinates"),

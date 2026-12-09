@@ -24,7 +24,7 @@ export function analyticsBody(a) {
       <section class="kpis6">
         ${kpi("Incidents", a.totals.incidents, `${a.totals.alerts} alert(s) raised`)}
         ${kpi("Active", a.totals.active, `${inc.by_severity.CRITICAL} critical in range`, a.totals.active ? "warn" : "info")}
-        ${kpi("Resolved", a.totals.resolved, `${a.totals.false_alarm} dismissed as false alarm`, "ok")}
+        ${kpi("Resolved", a.totals.resolved, `${a.totals.false_alarm} dismissed`, "ok")}
         ${kpi("Average risk", rk.average ?? "—", rk.scored_incidents ? `max ${rk.max} · ${rk.scored_incidents} scored` : "no scored incidents", rk.average >= 75 ? "critical" : "info")}
         ${kpi("Acknowledge time", fmtSeconds(rs.acknowledgement.average_seconds), rs.acknowledgement.count ? `average of ${rs.acknowledgement.count} alert(s)` : "nothing acknowledged yet")}
         ${kpi("Resolution time", fmtSeconds(rs.resolution.average_seconds), rs.resolution.count ? `average of ${rs.resolution.count} incident(s)` : "nothing resolved yet")}
@@ -41,8 +41,8 @@ export function analyticsBody(a) {
           { name: "Critical", color: "var(--critical)", points: inc.over_time.map((r) => ({ label: day(r), value: r.critical })) },
           { name: "Resolved", color: "var(--ok)", points: inc.over_time.map((r) => ({ label: day(r), value: r.resolved })) }])}</div></section>
         <section class="card"><div class="card-head"><h2>Active versus resolved</h2></div><div class="card-body"><div class="donut-wrap">${donut([
-          ["Active", inc.active_vs_resolved.active, "var(--critical)"], ["Resolved", inc.active_vs_resolved.resolved, "var(--ok)"], ["False alarm", inc.active_vs_resolved.false_alarm, "var(--low)"]], "incidents")}</div>
-          <dl class="kv right"><dt>Active</dt><dd>${inc.active_vs_resolved.active}</dd><dt>Resolved</dt><dd>${inc.active_vs_resolved.resolved}</dd><dt>False alarm</dt><dd>${inc.active_vs_resolved.false_alarm}</dd></dl></div></section>
+          ["Active", inc.active_vs_resolved.active, "var(--critical)"], ["Resolved", inc.active_vs_resolved.resolved, "var(--ok)"], ["Dismissed", inc.active_vs_resolved.false_alarm, "var(--low)"]], "incidents")}</div>
+          <dl class="kv right"><dt>Active</dt><dd>${inc.active_vs_resolved.active}</dd><dt>Resolved</dt><dd>${inc.active_vs_resolved.resolved}</dd><dt>Dismissed</dt><dd>${inc.active_vs_resolved.false_alarm}</dd></dl></div></section>
       </div>
 
       <h3 class="section-h">Camera analytics</h3>
