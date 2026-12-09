@@ -25,6 +25,8 @@ Command-line tools. Run every script from the **repository root**.
 | `python scripts/eval_videos.py [files or folders]` | Run the pipeline offline over videos, one JSON line per video |
 | `python scripts/readme.py [folder]` | List the folder READMEs or print one (see below) |
 
+For HLS camera video the server needs ffmpeg: install it, set `FFMPEG_PATH`, or `pip install -r requirements-hls.txt`.
+
 ## Reading the folder READMEs
 
 ```bash

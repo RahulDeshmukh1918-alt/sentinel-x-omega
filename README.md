@@ -107,19 +107,20 @@ sentinel-x-omega/
 ├── requirements.txt          # core app + tests
 ├── requirements-ml.txt       # optional: ultralytics / torch
 ├── requirements-accident.txt # optional: TensorFlow for the team accident classifier
+├── requirements-hls.txt      # optional: bundled ffmpeg for HLS camera video
 ├── backend/app/
 │   ├── main.py               # FastAPI app factory, error envelope, static dashboard
 │   ├── api/deps.py           # auth, roles, pagination dependencies
-│   ├── api/v1/               # health (+map-config), auth, cameras (+locations), detection, incidents, alerts, dashboard, demo, system
+│   ├── api/v1/               # health (+map-config), auth, cameras (+locations, HLS stream), detection, incidents, alerts, analytics, events (WebSocket), dashboard, demo, system
 │   ├── core/                 # config, enums, errors, labels, logging, security, validators
 │   ├── models/               # SQLAlchemy models (one file per table)
 │   ├── schemas/              # Pydantic request/response models
-│   ├── services/             # risk, response, incident, alert, audit agents; pipeline; jobs; demo
+│   ├── services/             # risk, response, incident, alert, audit agents; pipeline; jobs; demo; camera_status; events (real-time hub); hls (ffmpeg video)
 │   ├── ai/                   # video_source, preprocessor, detector, postprocessor, accident_classifier
 │   └── database/connection.py
-├── frontend/                 # index.html, incident-map.html (standalone), css/ (styles, glass), js/ (app, api, actions, dashboard, ui, mapkit, gmap, locpicker, demo-data), pages/, vendor/leaflet/
+├── frontend/                 # index.html, incident-map.html (standalone), css/ (styles, glass), js/ (app, api, actions, dashboard, ui, mapkit, gmap, locpicker, realtime, hlsplayer, demo-data), pages/, vendor/{leaflet,hls}/
 ├── ml/                       # training/, evaluation/, models/ (weights, git-ignored)
-├── data/                     # sample_videos/, test_data/, uploads/, evidence/ (contents git-ignored)
+├── data/                     # sample_videos/, test_data/, uploads/, evidence/, hls/ (contents git-ignored)
 ├── docs/                     # architecture/, api/, database/, testing/
 ├── scripts/                  # run_demo.py, eval_videos.py, readme.py, setup/{init_db,create_admin,seed_demo,generate_sample_video,generate_accident_video,generate_hazard_videos,fetch_real_clips,fetch_accident_classifier}.py
 └── tests/                    # unit/, integration/, system/
@@ -359,7 +360,7 @@ curl examples: [docs/api/api.md](docs/api/api.md).
 |---|---|
 | Health | `GET /api/v1/health`, `GET /api/v1/map-config` |
 | Auth | `POST /api/v1/auth/login`, `GET /api/v1/auth/me` |
-| Cameras | `GET/POST/DELETE /cameras/{id}/stream`, `GET /cameras/{id}/stream/{file}` (HLS), `POST /cameras/test`, `POST /cameras/{id}/test`, `GET/POST /api/v1/cameras`, `GET/PUT/DELETE /api/v1/cameras/{id}`, `GET /cameras/{id}/video`, `GET/POST /api/v1/locations`, `PUT /locations/{id}` |
+| Cameras | `GET/POST /api/v1/cameras`, `GET/PUT/DELETE /api/v1/cameras/{id}`, `POST /cameras/test`, `POST /cameras/{id}/test`, `GET /cameras/{id}/video`, HLS: `GET/POST/DELETE /cameras/{id}/stream` and `GET /cameras/{id}/stream/{file}`, `GET/POST /api/v1/locations`, `PUT /locations/{id}` |
 | Detection | `GET /detection/status`, `POST /detection/analyze`, `POST /detection/start`, `POST /detection/stop`, `GET /detection/jobs/{id}`, `GET /detection/jobs/{id}/snapshot` |
 | Incidents | `GET/POST /api/v1/incidents`, `GET/PATCH /api/v1/incidents/{id}`, `PATCH /incidents/{id}/response-actions/{action_id}`, `GET /incidents/{id}/evidence` |
 | Alerts | `GET /api/v1/alerts` (filters: `lifecycle`, `status`, `severity`, `hazard_type`, `camera_id`, `has_location`, `q`), `PATCH /alerts/{id}/acknowledge`, `PATCH /alerts/{id}/resolve` |
@@ -544,6 +545,8 @@ pytest tests/integration  # database, services, REST API
 pytest tests/system       # end-to-end pipeline, CLI demo, frontend assets
 ```
 
+The suite has 250 tests (last full run on `main`: all passed). The HLS tests that start a real ffmpeg skip themselves when ffmpeg is not installed. The front-end pages have no automated browser tests; they were checked by hand in headless Chrome (not recorded in docs/testing).
+
 Test plan, coverage of each requirement and the execution record:
 [docs/testing/testing.md](docs/testing/testing.md).
 
@@ -568,7 +571,8 @@ Test plan, coverage of each requirement and the execution record:
 * The incident map needs internet for the street tiles (markers still work offline). Incidents from
   camera-less uploads sit at the location the operator chose, which is not verified.
 * Simultaneous hazards of the same type in one view merge into one event.
-* Monitoring shows a periodically refreshed processed frame, not a live video stream.
+* Live video is available for RTSP cameras only, through ffmpeg/HLS (a few seconds behind, real CPU use per stream, not on iPhone Safari). USB webcams and everything else show a periodically refreshed analysed frame; prerecorded clips play directly and are labelled DEMO.
+* Real-time events come from an in-process hub, so they work with a single server worker only.
 * Job state is in memory and is lost on restart (incidents persist).
 * Camera credentials are masked in the API but not encrypted at rest.
 * No rate limiting, refresh tokens or user-management UI.
@@ -580,7 +584,7 @@ Test plan, coverage of each requirement and the execution record:
 * Train and evaluate a custom YOLO model on licensed fire/smoke/spark/accident datasets.
 * Pose-estimation + sequence model for fall detection; crowd-panic detection.
 * Task queue (e.g. Celery/RQ) and PostgreSQL for many concurrent cameras; Alembic migrations.
-* WebSocket push updates and an MJPEG/WebRTC live view.
+* WebRTC or lower-latency video, and HLS for USB webcams (needs sharing the device between detector and stream).
 * Encrypted credential storage, refresh tokens, login throttling, user-admin UI.
 * External GIS data layers on the existing incident map (e.g. road network, hospitals, fire stations) and
   real camera fields of view in place of the illustrative 150 m coverage circles.
@@ -610,6 +614,8 @@ Project guide: **Prof. Smita Chavan** · Department of Computer Engineering · 2
 | Risk assessment, response recommendation | Implemented, unit-tested — **parameters not validated** |
 | Incident / alert / audit persistence, REST API, JWT auth, roles | Implemented — integration tests written; see execution record |
 | Dashboard (10 sidebar pages plus incident and camera detail views, design-review layout) wired to the API; operator actions persisted and audited | Implemented — browser end-to-end run recorded in docs/testing |
+| Control room: live camera status, alert lifecycle, analytics, WebSocket updates, Overview with alert history and analytics | Implemented — integration-tested; browser checks by hand |
+| HLS live video for RTSP cameras (ffmpeg) | Implemented — tested with a looping local stream, **not with a real camera** |
 | External notifications / emergency dispatch | **Not implemented** (by design) |
 | Model accuracy evaluation | **Not done** — requires a trained model |
 
