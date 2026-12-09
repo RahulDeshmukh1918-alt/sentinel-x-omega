@@ -257,6 +257,19 @@ acknowledge/resolve, filters, toolbar, refresh, auth-failure fallback). It has *
   (boxes drawn from the detector's real output). **RTSP cameras can also be watched as video:** when `ffmpeg` is available the Camera page offers *Live video* (HLS, see below). Prerecorded
   clips play in a `<video>` and carry a `DEMO FOOTAGE · not live` label. Uploaded files are analysed on **Live monitoring**.
 * **Overview, everything in one place.** Below the map and camera grid the Overview now has a *Live camera video* panel (pick an RTSP camera, Play/Stop; same HLS player as the camera page), the *Alert history* list (All / Active / Acknowledged / Resolved tabs, search, acknowledge and resolve) and the full *Analytics* report for the last 14 days (the same charts as the Analytics page). A sticky bar jumps between sections. The Locations page gives the map the full width and most of the screen height.
+* **Control-room Overview.** Seven KPI cards (total / online / offline cameras, active incidents, critical alerts, resolved incidents,
+  city safety score); the map takes about two thirds of the width with a right-hand panel (selected camera or incident, critical incidents, live alert
+  feed); map tools: Cameras and Incidents layer toggles, hazard / severity / status / camera / camera-status filters, *Fit all cameras*, *Fit all incidents*,
+  *Centre on active incident*, fullscreen and the layer menu (heatmap, coverage). Camera markers: green online and normal, red active incident, yellow
+  warning (connecting), grey offline. Below: camera cards (coordinates, last detection time and confidence), the **live activity timeline**
+  (`GET /activity`, built from the audit trail: detections, escalations, critical alerts, acknowledgements, resolutions, camera online/offline), live video,
+  alert history and the analytics report. The top bar shows `DEMO MODE` or `REAL MODE` (only when a trained model is loaded) and a notification centre (bell).
+* **Incident lifecycle.** Detected (`OPEN`) → Under review (`UNDER_REVIEW`) → Acknowledged → Responding (`IN_PROGRESS`) → Resolved, plus Dismissed (`FALSE_ALARM`);
+  every change is stored with the operator, time and note in the incident history. Databases created before `UNDER_REVIEW` are upgraded in place at start-up
+  (the status CHECK is relaxed; a one-off copy `<db>.pre-under-review.bak` is written next to the database file).
+* **City safety score** (`GET /dashboard/summary` → `city_safety_score`, `safety_factors`): 100 minus 25 / 15 / 8 / 3 per active critical / high / medium / low incident,
+  minus 4 per offline camera (at most 20), clamped to 0-100. It is a transparent index of the *current* situation, not a prediction, and not validated against real outcomes.
+  The incident risk score (existing risk agent) and the detector's confidence are separate figures and are never mixed.
 * **HLS live video (RTSP cameras).** The backend runs one `ffmpeg` per watched camera (RTSP over TCP, re-encoded to H.264 without audio, 2 s segments, rolling 6-segment playlist in `data/hls/<id>/`) and the page plays it with the vendored hls.js (`frontend/vendor/hls/`, Apache-2.0). `ffmpeg` must be on the PATH, set in `FFMPEG_PATH`, or provided by `pip install -r requirements-hls.txt`; without it the button is hidden and the analysed frame is shown. Streams start when an operator opens *Live video* (`POST /cameras/{id}/stream`), stop when the view changes or after `HLS_IDLE_SECONDS` (30) without playlist requests, and are limited to `HLS_MAX_STREAMS` (4). The *LIVE VIDEO* label appears only once segments are really arriving; video is a few seconds behind. Limits: RTSP cameras only (demo clips already play directly; USB webcams are not supported because the detector already holds the device); needs a browser with Media Source Extensions (not iPhone Safari); the stream URL is on ffmpeg's command line, so it is visible to other local users in the process list (masked everywhere else); this transcodes video, so expect real CPU use per stream. Playback is independent of detection: a camera can show live video while its detection status is still *not monitored*.
 * **Reconnecting.** A live camera that cannot be opened or stops delivering frames goes `OFFLINE`, the job keeps retrying every
   `CAMERA_RECONNECT_SECONDS`, and monitoring resumes (camera `ONLINE`, then `LIVE`) as soon as frames arrive. Stopping the job ends the retries.
@@ -572,6 +585,7 @@ Test plan, coverage of each requirement and the execution record:
   camera-less uploads sit at the location the operator chose, which is not verified.
 * Simultaneous hazards of the same type in one view merge into one event.
 * Live video is available for RTSP cameras only, through ffmpeg/HLS (a few seconds behind, real CPU use per stream, not on iPhone Safari). USB webcams and everything else show a periodically refreshed analysed frame; prerecorded clips play directly and are labelled DEMO.
+* The Google Maps variant of the map keeps its older camera marker colours; the green / red / yellow / grey scheme is on the OpenStreetMap map.
 * Real-time events come from an in-process hub, so they work with a single server worker only.
 * Job state is in memory and is lost on restart (incidents persist).
 * Camera credentials are masked in the API but not encrypted at rest.

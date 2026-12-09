@@ -22,7 +22,7 @@ export function html(strings, ...values) {
 
 export const HAZARDS = ["FIRE", "SMOKE", "ROAD_ACCIDENT", "ELECTRICAL_SPARK", "PERSON_FALL"];
 export const SEVERITIES = ["LOW", "MEDIUM", "HIGH", "CRITICAL"];
-export const STATUSES = ["OPEN", "ACKNOWLEDGED", "IN_PROGRESS", "RESOLVED", "FALSE_ALARM"];
+export const STATUSES = ["OPEN", "UNDER_REVIEW", "ACKNOWLEDGED", "IN_PROGRESS", "RESOLVED", "FALSE_ALARM"];
 export const SEV_COLOR = { CRITICAL: "var(--critical)", HIGH: "var(--high)", MEDIUM: "var(--medium)", LOW: "var(--low)" };
 export const HAZARD_LABEL = {
   FIRE: "Fire", SMOKE: "Smoke", ROAD_ACCIDENT: "Road accident", ELECTRICAL_SPARK: "Electrical spark",
@@ -79,7 +79,7 @@ export function hazardIcon(h, size = 16) {
 }
 
 /** Same special cases as backend/app/core/labels.py. */
-const TERM = { DEMO_HEURISTIC: "Demo detector", MANUAL_REPORT: "Manual report", INCIDENT_CREATED: "New incident", FALSE_ALARM: "False alarm", IN_PROGRESS: "In progress" };
+const TERM = { DEMO_HEURISTIC: "Demo detector", MANUAL_REPORT: "Manual report", INCIDENT_CREATED: "New incident", FALSE_ALARM: "False alarm", IN_PROGRESS: "Responding", OPEN: "Detected", UNDER_REVIEW: "Under review" };
 export const label = (s) => HAZARD_LABEL[s] || TERM[s] || String(s ?? "").replace(/_/g, " ").toLowerCase().replace(/^\w/, (c) => c.toUpperCase());
 
 // ---------- formatters ----------
@@ -103,12 +103,12 @@ export const incId = (id) => `INC-${String(id).padStart(5, "0")}`;
 export const severityBadge = (s) => html`<span class="badge sev-${s}">${s}</span>`;
 export const demoBadge = () => html`<span class="badge demo" title="Produced by a demo detector (fire colour or collision motion), not a trained model">Demo</span>`;
 export function statusBadge(s) {
-  const cls = { OPEN: "bad", ACKNOWLEDGED: "info", IN_PROGRESS: "warn", RESOLVED: "ok", FALSE_ALARM: "outline",
+  const cls = { OPEN: "bad", UNDER_REVIEW: "warn", ACKNOWLEDGED: "info", IN_PROGRESS: "warn", RESOLVED: "ok", FALSE_ALARM: "outline",
     ONLINE: "ok", OFFLINE: "outline", ERROR: "bad", UNKNOWN: "outline", RUNNING: "ok", QUEUED: "warn",
     COMPLETED: "outline", STOPPED: "outline", FAILED: "bad", UNACKNOWLEDGED: "bad",
     RECOMMENDED: "info", ACCEPTED: "ok", DISMISSED: "outline" }[s] || "outline";
   const live = s === "RUNNING" || s === "OPEN" || s === "UNACKNOWLEDGED";
-  const text = { FALSE_ALARM: "Dismissed", UNACKNOWLEDGED: "Active" }[s] || String(s).replace(/_/g, " ");
+  const text = { FALSE_ALARM: "Dismissed", UNACKNOWLEDGED: "Active", OPEN: "Detected", IN_PROGRESS: "Responding", UNDER_REVIEW: "Under review" }[s] || String(s).replace(/_/g, " ");
   return html`<span class="badge ${cls}">${live ? raw('<span class="dot pulse"></span>') : ""}${text}</span>`;
 }
 /** Stream badge: the backend derives LIVE / DEMO / PROCESSING / OFFLINE / ERROR from the real connection state
@@ -145,7 +145,7 @@ export function modelBanner(model) {
 
 // ---------- small domain helpers ----------
 export const SEV_RANK = { CRITICAL: 4, HIGH: 3, MEDIUM: 2, LOW: 1 };
-export const ACTIVE = ["OPEN", "ACKNOWLEDGED", "IN_PROGRESS"];
+export const ACTIVE = ["OPEN", "UNDER_REVIEW", "ACKNOWLEDGED", "IN_PROGRESS"];
 export const camCode = (id) => (id ? CAM_CODES.get(id) || `CAM-${String(id).padStart(3, "0")}` : "—");
 export const bySeverityThenTime = (a, b) => (SEV_RANK[b.severity] - SEV_RANK[a.severity])
   || (new Date(b.detection_timestamp) - new Date(a.detection_timestamp));

@@ -205,7 +205,7 @@ export class GoogleLiveMap {
       <dt>Camera</dt><dd>${escapeHtml(i.camera_id ? camCode(i.camera_id) : "none")}${cam ? ` · ${escapeHtml(cam.name)}` : ""}</dd><dt>Location</dt><dd>${escapeHtml(i.location_name || "unknown")}</dd>
       <dt>Last detection</dt><dd>${escapeHtml(relTime(i.last_detection_at))}</dd><dt>Source</dt><dd>${escapeHtml(provenance(i))}</dd></dl>
       <div class="gm-actions">${i.camera_id ? `<button type="button" data-a="viewcam" data-id="${i.camera_id}">View Camera</button>` : ""}
-      ${this.canAct ? `<button type="button" data-a="ack" data-id="${i.id}" ${i.status !== "OPEN" ? "disabled" : ""}>Acknowledge</button><button type="button" data-a="resolve" data-id="${i.id}" ${open ? "" : "disabled"}>Resolve</button>` : ""}</div></div>`;
+      ${this.canAct ? `<button type="button" data-a="ack" data-id="${i.id}" ${!["OPEN", "UNDER_REVIEW"].includes(i.status) ? "disabled" : ""}>Acknowledge</button><button type="button" data-a="resolve" data-id="${i.id}" ${open ? "" : "disabled"}>Resolve</button>` : ""}</div></div>`;
   }
   openAt(key, pos, content, offsetY) {
     const el = document.createElement("div"); el.innerHTML = content;
@@ -241,6 +241,12 @@ export class GoogleLiveMap {
     this.g.event.addListenerOnce(this.map, "idle", () => { if (this.map.getZoom() > maxZoom) this.map.setZoom(maxZoom); });
   }
   fitCameras() { const pts = this.allPoints(); if (pts.length) this.fitPoints(pts, 15); }
+  fitIncidents() {
+    if (!this.last) return false;
+    const pts = this.last.incidents.map((i) => { const l = this.last.locations.find((x) => x.id === i.location_id); return l && l.latitude !== null && l.latitude !== undefined ? { lat: l.latitude, lng: l.longitude } : null; }).filter(Boolean);
+    if (!pts.length) return false;
+    this.fitPoints(pts, 15); return true;
+  }
   /** Zoom to the cameras that have an active incident. */
   fitActive() {
     if (!this.last) return false;

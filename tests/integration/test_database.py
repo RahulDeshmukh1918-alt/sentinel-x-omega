@@ -124,3 +124,28 @@ def test_init_db_adds_live_camera_columns_to_an_older_database(tmp_path):
             assert conn.execute(text("SELECT detection_enabled, name FROM cameras")).one() == (1, "Old")
     finally:
         engine.dispose()
+
+
+def test_old_incident_status_check_is_relaxed_for_under_review(tmp_path):
+    """A database created before UNDER_REVIEW existed accepts it after init_db(), keeping its rows and a backup."""
+    import sqlite3
+
+    from backend.app.database import connection
+
+    path = tmp_path / "old.db"
+    old = sqlite3.connect(path)
+    old.executescript("""CREATE TABLE incidents (id INTEGER NOT NULL, status VARCHAR(32) NOT NULL, PRIMARY KEY (id),
+        CONSTRAINT incidentstatus CHECK (status IN ('OPEN', 'ACKNOWLEDGED', 'IN_PROGRESS', 'RESOLVED', 'FALSE_ALARM')));
+        INSERT INTO incidents (id, status) VALUES (1, 'OPEN');""")
+    old.commit()
+    with pytest.raises(sqlite3.IntegrityError):
+        old.execute("INSERT INTO incidents (id, status) VALUES (2, 'UNDER_REVIEW')")
+    old.close()
+    connection.configure_database(f"sqlite:///{path}")
+    connection._allow_under_review_status()
+    connection._allow_under_review_status()   # idempotent
+    new = sqlite3.connect(path)
+    new.execute("INSERT INTO incidents (id, status) VALUES (2, 'UNDER_REVIEW')")
+    assert [r[0] for r in new.execute("SELECT id FROM incidents ORDER BY id")] == [1, 2]
+    new.close()
+    assert (tmp_path / "old.db.pre-under-review.bak").is_file()

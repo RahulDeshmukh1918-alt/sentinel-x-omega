@@ -114,6 +114,11 @@ erDiagram
     }
 ```
 
+## Incident status values
+
+`incidents.status` is one of `OPEN`, `UNDER_REVIEW`, `ACKNOWLEDGED`, `IN_PROGRESS`, `RESOLVED`, `FALSE_ALARM`. Databases created before `UNDER_REVIEW` existed are
+relaxed in place on start-up (SQLite: the CHECK text is edited after a one-off file backup `<db>.pre-under-review.bak`).
+
 ## Additions beyond the specification (and why)
 
 | Column | Reason |

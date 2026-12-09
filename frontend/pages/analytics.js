@@ -8,8 +8,10 @@ import {
   incId, label, lineChart, mount, options, raw, severityBadge, valueColumns,
 } from "../js/dashboard.js";
 
-const STATUS_COLOR = { OPEN: "var(--critical)", ACKNOWLEDGED: "var(--accent)", IN_PROGRESS: "var(--high)", RESOLVED: "var(--ok)", FALSE_ALARM: "var(--low)" };
+const STATUS_COLOR = { OPEN: "var(--critical)", UNDER_REVIEW: "var(--medium, #f5b942)", ACKNOWLEDGED: "var(--accent)", IN_PROGRESS: "var(--high)", RESOLVED: "var(--ok)", FALSE_ALARM: "var(--low)" };
 const STREAM_COLOR = { LIVE: "var(--ok)", DEMO: "var(--demo)", PROCESSING: "var(--accent)", OFFLINE: "var(--muted)", ERROR: "var(--critical)" };
+const HAZARD_COLOR = { FIRE: "#ff4d5e", SMOKE: "#8796ad", ROAD_ACCIDENT: "#1e90ff", ELECTRICAL_SPARK: "#f2d230", PERSON_FALL: "#7c5cff" };
+const LINE_COLORS = ["#1e90ff", "#16d9b0", "#ff4d5e", "#f2d230", "#7c5cff", "#ff9f1c"];
 const empty = (msg) => html`<div class="cctv-note"><b>${msg}</b></div>`;
 const kpi = (name, value, sub, tone = "info") => html`<article class="glass kpi tone-${tone}"><div class="kpi-body"><div class="kpi-label">${name}</div><div class="kpi-value">${value}</div><div class="kpi-sub">${sub}</div></div></article>`;
 
@@ -30,7 +32,7 @@ export function analyticsBody(a) {
 
       <h3 class="section-h">Incident analytics</h3>
       <div class="grid split">
-        <section class="card"><div class="card-head"><h2>Incidents by hazard type</h2></div><div class="card-body">${none ? empty("No incidents in this range") : valueColumns(HAZARDS.map((h) => [h, inc.by_hazard[h]]), { height: 240 })}</div></section>
+        <section class="card"><div class="card-head"><h2>Incidents by hazard type</h2></div><div class="card-body">${none ? empty("No incidents in this range") : html`<div class="donut-wrap">${donut(HAZARDS.map((h) => [label(h), inc.by_hazard[h], HAZARD_COLOR[h]]), "incidents")}</div><dl class="kv right">${HAZARDS.map((h) => html`<dt>${label(h)}</dt><dd>${inc.by_hazard[h]}</dd>`)}</dl>`}</div></section>
         <section class="card"><div class="card-head"><h2>Incidents by severity</h2></div><div class="card-body">${none ? empty("No incidents in this range") : hbars(SEVERITIES.slice().reverse().map((k) => [k, inc.by_severity[k]]), (k) => SEV_COLOR[k])}</div></section>
       </div>
       <div class="grid split">
@@ -48,10 +50,12 @@ export function analyticsBody(a) {
         <section class="card"><div class="card-head"><h2>Camera network</h2><div class="spacer"></div><span class="muted small">current state</span></div><div class="card-body">
           <section class="kpis4">${kpi("Total", cm.total, "configured")}${kpi("Online", cm.online, "opened successfully", "ok")}${kpi("Offline", cm.offline + cm.error, `${cm.error} with errors`, cm.offline + cm.error ? "warn" : "info")}${kpi("Detecting hazards", cm.detecting_hazards, "with an active incident in range", cm.detecting_hazards ? "critical" : "info")}</section>
           <h4 class="sub-h">Stream status</h4>
-          ${cm.total ? hbars(["LIVE", "DEMO", "PROCESSING", "OFFLINE", "ERROR"].map((k) => [k, cm.stream_status[k] || 0]), (k) => STREAM_COLOR[k]) : empty("No cameras configured")}
+          ${cm.total ? html`<div class="donut-wrap">${donut(["LIVE", "DEMO", "PROCESSING", "OFFLINE", "ERROR"].map((k) => [k, cm.stream_status[k] || 0, STREAM_COLOR[k]]), "cameras")}</div>${hbars(["LIVE", "DEMO", "PROCESSING", "OFFLINE", "ERROR"].map((k) => [k, cm.stream_status[k] || 0]), (k) => STREAM_COLOR[k])}` : empty("No cameras configured")}
           <p class="muted small" style="margin:8px 0 0">DEMO = prerecorded clip; only a connected RTSP or webcam source counts as LIVE.</p></div></section>
         <section class="card"><div class="card-head"><h2>Incidents per camera</h2></div><div class="card-body">${cm.incidents_per_camera.length ? hbars(cm.incidents_per_camera.map((r) => [r.camera, r.count]), () => "var(--violet, #7c5cff)") : empty("No camera incidents in this range")}</div></section>
       </div>
+
+      <section class="card"><div class="card-head"><h2>Camera detection activity</h2><div class="spacer"></div><span class="muted small">incidents per day, busiest cameras</span></div><div class="card-body">${cm.activity_timeline && cm.activity_timeline.length ? lineChart(cm.activity_timeline.map((s, k) => ({ name: s.camera, color: LINE_COLORS[k % LINE_COLORS.length], points: s.points.map((p) => ({ label: p.date.slice(5), value: p.count })) }))) : empty("No camera detections in this range")}</div></section>
 
       <h3 class="section-h">Risk analytics</h3>
       <div class="grid split">

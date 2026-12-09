@@ -65,10 +65,11 @@ export async function reopenIncident(inc) {
 export function lifecycleButtons(inc, { review = false } = {}) {
   const s = inc.status;
   return html`<div class="btn-row">
-    ${s === "OPEN" ? html`<button class="btn primary caps sm" data-life="ack">Acknowledge</button>` : ""}
-    ${s === "ACKNOWLEDGED" ? html`<button class="btn caps sm" data-life="progress">In progress</button>` : ""}
-    ${["OPEN", "ACKNOWLEDGED", "IN_PROGRESS"].includes(s) ? html`<button class="btn caps sm" data-life="dismiss">Dismiss</button>` : ""}
-    ${["ACKNOWLEDGED", "IN_PROGRESS"].includes(s) ? html`<button class="btn ok caps sm" data-life="resolve">Resolve</button>` : ""}
+    ${s === "OPEN" ? html`<button class="btn caps sm" data-life="review">Under review</button>` : ""}
+    ${["OPEN", "UNDER_REVIEW"].includes(s) ? html`<button class="btn primary caps sm" data-life="ack">Acknowledge</button>` : ""}
+    ${["ACKNOWLEDGED", "UNDER_REVIEW"].includes(s) ? html`<button class="btn caps sm" data-life="progress">Responding</button>` : ""}
+    ${["OPEN", "UNDER_REVIEW", "ACKNOWLEDGED", "IN_PROGRESS"].includes(s) ? html`<button class="btn caps sm" data-life="dismiss">Dismiss</button>` : ""}
+    ${["UNDER_REVIEW", "ACKNOWLEDGED", "IN_PROGRESS"].includes(s) ? html`<button class="btn ok caps sm" data-life="resolve">Resolve</button>` : ""}
     ${["RESOLVED", "FALSE_ALARM"].includes(s) ? html`<button class="btn caps sm" data-life="reopen">Re-open</button>` : ""}
     ${review ? html`<a class="btn caps sm" href="#/incident/${inc.id}">Review</a>` : ""}</div>`;
 }
@@ -86,7 +87,12 @@ export async function handleLifecycleClick(event, inc) {
     if (kind === "reopen") return await reopenIncident(inc);
     if (kind === "progress") {
       await api.updateIncident(inc.id, { status: "IN_PROGRESS" });
-      toast(`Incident ${inc.id} marked in progress`, "success");
+      toast(`Incident ${inc.id} marked responding`, "success");
+      return true;
+    }
+    if (kind === "review") {
+      await api.updateIncident(inc.id, { status: "UNDER_REVIEW" });
+      toast(`Incident ${inc.id} is under review`, "success");
       return true;
     }
     return false;

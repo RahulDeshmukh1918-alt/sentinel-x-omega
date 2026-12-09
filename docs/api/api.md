@@ -142,6 +142,15 @@ filters by stream status. `POST /cameras` and `PUT /cameras/{id}` accept `latitu
 `detection_enabled` and `hazard_types`. A source may be `env:NAME` for RTSP cameras: the stream URL is then read from the server's environment variable and never stored.
 Starting detection on a camera with `detection_enabled=false` returns 409 `DETECTION_DISABLED`.
 
+## Activity timeline
+
+`GET /activity?limit=30` (any signed-in user): newest-first list of `{id, timestamp, kind, title, detail, severity, entity_type, entity_id, camera_id, camera_name, actor}`.
+`kind` is one of `detection`, `escalated`, `critical_alert`, `acknowledged`, `resolved`, `dismissed`, `responding`, `review`, `reopened`, `reported`, `camera_online`, `camera_offline`.
+Built from the audit trail; only things that happened appear.
+
+Incident statuses: `OPEN` (Detected), `UNDER_REVIEW`, `ACKNOWLEDGED`, `IN_PROGRESS` (Responding), `RESOLVED`, `FALSE_ALARM` (Dismissed). `GET /dashboard/summary` adds
+`stream_counts`, `city_safety_score` and `safety_factors`; `GET /analytics` adds `cameras.activity_timeline`.
+
 ## HLS video (RTSP cameras)
 
 | Method | Path | Role | Notes |

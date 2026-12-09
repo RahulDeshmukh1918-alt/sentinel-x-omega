@@ -32,14 +32,16 @@ _SEVERITY_RANK = {Severity.LOW: 1, Severity.MEDIUM: 2, Severity.HIGH: 3, Severit
 
 
 class IncidentStatus(str, Enum):
-    OPEN = "OPEN"
+    OPEN = "OPEN"                  # shown as "Detected"
+    UNDER_REVIEW = "UNDER_REVIEW"  # an operator is checking whether it is real
     ACKNOWLEDGED = "ACKNOWLEDGED"
     IN_PROGRESS = "IN_PROGRESS"
     RESOLVED = "RESOLVED"
     FALSE_ALARM = "FALSE_ALARM"
 
 
-ACTIVE_INCIDENT_STATUSES = (IncidentStatus.OPEN, IncidentStatus.ACKNOWLEDGED, IncidentStatus.IN_PROGRESS)
+ACTIVE_INCIDENT_STATUSES = (IncidentStatus.OPEN, IncidentStatus.UNDER_REVIEW, IncidentStatus.ACKNOWLEDGED,
+                            IncidentStatus.IN_PROGRESS)
 
 
 class IncidentSource(str, Enum):

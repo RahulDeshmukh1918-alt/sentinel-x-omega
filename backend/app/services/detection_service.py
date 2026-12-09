@@ -377,6 +377,12 @@ class DetectionJobManager:
                     changed = cam.status != status
                     cam.status = status
                     cam.last_error = error[:255] if error else None
+                    if changed and status in (CameraStatus.ONLINE, CameraStatus.OFFLINE, CameraStatus.ERROR):
+                        up = status == CameraStatus.ONLINE
+                        AuditAgent(session).record(
+                            "CAMERA_ONLINE" if up else "CAMERA_OFFLINE", "detection_service",
+                            f"{cam.name} is {'online' if up else 'offline'}" + ("" if up or not error else f": {error[:120]}"),
+                            status=LogStatus.INFO if up else LogStatus.WARNING, entity_type="camera", entity_id=cam.id)
                     if status == CameraStatus.ONLINE:
                         cam.last_seen_at = utcnow()
                     session.commit()

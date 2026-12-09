@@ -118,6 +118,16 @@ def analytics(
     detecting = {i.camera_id for i in incidents if i.camera_id and i.status in ACTIVE_INCIDENT_STATUSES}
     per_camera = Counter(i.camera.code or i.camera.name for i in incidents if i.camera)
     online_db = sum(1 for c in cams if c.status == CameraStatus.ONLINE)
+    # detection activity timeline: incidents per day for the busiest cameras (real records only)
+    top_cams = [name for name, _ in per_camera.most_common(6)]
+    activity = {name: dict.fromkeys(buckets, 0) for name in top_cams}
+    for i in incidents:
+        name = i.camera and (i.camera.code or i.camera.name)
+        day = as_utc(i.detection_timestamp).date().isoformat()
+        if name in activity and day in activity[name]:
+            activity[name][day] += 1
+    activity_timeline = [{"camera": n, "points": [{"date": d, "count": c} for d, c in days.items()]}
+                         for n, days in activity.items()]
 
     return {
         "generated_at": now, "range": {"from": start, "to": end, "days": n_days},
@@ -138,6 +148,7 @@ def analytics(
             "unknown": sum(1 for c in cams if c.status == CameraStatus.UNKNOWN),
             "detecting_hazards": len(detecting), "stream_status": dict(stream_counts),
             "incidents_per_camera": [{"camera": k, "count": v} for k, v in per_camera.most_common(10)],
+            "activity_timeline": activity_timeline,
         },
         "risk": {
             "average": _mean(risk_values), "max": round(max(risk_values), 1) if risk_values else None,

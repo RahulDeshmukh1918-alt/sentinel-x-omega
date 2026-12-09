@@ -3,7 +3,8 @@ import { $, HAZARDS, SEVERITIES, STATUSES, errorToast, html, modalForm, mount, o
 import { INCIDENT_HEAD, bindRowLinks, incidentRows } from "./overview.js";
 
 export async function render(root) {
-  const filters = { hazard_type: "", severity: "", status: "", date_from: "", date_to: "", active_only: false, page: 1, page_size: 25 };
+  const cams = await api.cameras().catch(() => []);
+  const filters = { hazard_type: "", severity: "", status: "", camera_id: "", date_from: "", date_to: "", active_only: false, page: 1, page_size: 25 };
 
   mount(root, html`<section class="card"><div class="card-head"><h2>Incidents</h2><div class="spacer"></div>
       ${session.hasRole("OPERATOR") ? html`<button class="btn" id="report">Report incident manually</button>` : ""}</div>
@@ -11,6 +12,7 @@ export async function render(root) {
       <div class="field"><label for="f-h">Hazard</label><select id="f-h" name="hazard_type">${options(HAZARDS, "", { blank: "All hazards" })}</select></div>
       <div class="field"><label for="f-s">Severity</label><select id="f-s" name="severity">${options(SEVERITIES, "", { blank: "All severities" })}</select></div>
       <div class="field"><label for="f-st">Status</label><select id="f-st" name="status">${options(STATUSES, "", { blank: "All statuses" })}</select></div>
+      <div class="field"><label for="f-cam">Camera</label><select id="f-cam" name="camera_id"><option value="">All cameras</option>${cams.map((c) => html`<option value="${c.id}">${c.code || ""} ${c.name}</option>`)}</select></div>
       <div class="field"><label for="f-from">From</label><input id="f-from" type="date" name="date_from"></div>
       <div class="field"><label for="f-to">To</label><input id="f-to" type="date" name="date_to"></div>
       <label class="check"><input type="checkbox" name="active_only"> Active only</label>
@@ -35,7 +37,7 @@ export async function render(root) {
   form.addEventListener("submit", (e) => {
     e.preventDefault();
     const f = new FormData(form);
-    Object.assign(filters, Object.fromEntries(["hazard_type", "severity", "status", "date_from", "date_to"].map((k) => [k, f.get(k) || ""])));
+    Object.assign(filters, Object.fromEntries(["hazard_type", "severity", "status", "camera_id", "date_from", "date_to"].map((k) => [k, f.get(k) || ""])));
     filters.active_only = f.get("active_only") === "on";
     filters.page = 1;
     load().catch(errorToast);
