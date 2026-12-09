@@ -2,7 +2,8 @@
 // detection, alert history and map location. Everything comes from the API; nothing is estimated.
 // Honesty rules: a prerecorded clip is labelled DEMO and never LIVE; a real camera is shown as its latest analysed
 // frame (the backend does not re-stream it to the browser); boxes appear only when the detector produced them.
-import { api, apiBase, session } from "../js/api.js";
+import { api, session } from "../js/api.js";
+import { createHlsPlayer } from "../js/hlsplayer.js";
 import { LiveMap } from "../js/mapkit.js";
 import { onEvents } from "../js/realtime.js";
 import {
@@ -17,20 +18,6 @@ const rate = (job) => {
   return `${(job.frames_processed / Math.max(0.001, (end - new Date(job.started_at)) / 1000)).toFixed(1)} frames/s`;
 };
 
-let hlsLoader = null;
-/** Loads the vendored hls.js once (Media Source Extensions players only). */
-function loadHls() {
-  if (window.Hls) return Promise.resolve(window.Hls);
-  hlsLoader = hlsLoader || new Promise((resolve, reject) => {
-    const el = document.createElement("script");
-    el.src = "vendor/hls/hls.min.js";
-    el.onload = () => resolve(window.Hls);
-    el.onerror = () => reject(new Error("could not load the video player"));
-    document.head.appendChild(el);
-  });
-  return hlsLoader;
-}
-
 export async function render(root, { param, refreshSummary }) {
   const id = Number(param);
   if (!Number.isInteger(id) || id <= 0) {
@@ -38,7 +25,7 @@ export async function render(root, { param, refreshSummary }) {
     return null;
   }
   const canOperate = session.hasRole("OPERATOR");
-  let snap = null, view = "auto", lm = null, mapSig = "", videoSrc = "", feedMode = "", hls = null, hlsNote = "", hlsFailed = false;
+  let snap = null, view = "auto", lm = null, mapSig = "", videoSrc = "", feedMode = "", player = null, hlsNote = "", hlsFailed = false;
 
   mount(root, html`<div class="btn-row" style="margin-bottom:12px"><a class="btn sm" href="#/cameras">← Camera network</a>
       <a class="btn sm" href="#/monitoring">Live monitoring</a><div class="spacer"></div><span id="cam-actions" class="btn-row"></span></div>
@@ -68,39 +55,12 @@ export async function render(root, { param, refreshSummary }) {
     } catch { return snap ? snap.url : null; }
   }
 
-  function stopHls() {
-    if (hls) { hls.destroy(); hls = null; }
-    feedMode = "";
-    api.stopStream(id).catch(() => {});
-  }
-
-  /** Ask the backend to start ffmpeg (RTSP -> HLS) and play the playlist with hls.js. Falls back to the analysed frame. */
+  const stopHls = () => { if (player) player.stop(); feedMode = ""; };
+  /** Ask the backend to start ffmpeg (RTSP -> HLS) and play the playlist; falls back to the analysed frame on failure. */
   async function startHls(feed, cam) {
     feedMode = "hls";
-    feed.innerHTML = `<div class="feed-frame"><div class="no-signal">STARTING VIDEO…<span class="muted small" style="letter-spacing:0">ffmpeg is connecting to the camera</span></div></div>`;
-    const fail = (msg) => { hlsFailed = true; feedMode = ""; hlsNote = msg; toast(msg, "error", 7000); load().catch(() => {}); };
-    try {
-      const [Hls, started] = await Promise.all([loadHls(), api.startStream(id)]);
-      let info = started;
-      // the playlist only exists once ffmpeg has produced a segment: wait for it instead of letting the player 404
-      for (let i = 0; i < 45 && !info.ready && !info.error; i++) {
-        await new Promise((r) => setTimeout(r, 700));
-        if (feedMode !== "hls") return;   // the user left or switched view
-        info = await api.streamState(id);
-      }
-      if (info.error || !info.ready) return fail(info.error ? `Camera video unavailable: ${info.error}` : "The camera did not deliver video in time; showing the latest analysed frame.");
-      if (!Hls.isSupported()) return fail("This browser cannot play HLS video here; showing the latest analysed frame instead.");
-      const token = session.token || "";
-      const player = new Hls({ lowLatencyMode: false, liveSyncDurationCount: 3, xhrSetup: (xhr) => xhr.setRequestHeader("Authorization", `Bearer ${token}`) });
-      hls = player;
-      feed.innerHTML = `<div class="feed-frame"><video muted playsinline autoplay aria-label="Live video of ${cam.name.replace(/[<>"&]/g, "")}"></video><span class="ov tl live-ov" hidden>LIVE VIDEO · HLS · a few seconds behind</span></div>`;
-      const video = feed.querySelector("video");
-      player.on(Hls.Events.FRAG_LOADED, () => { const o = feed.querySelector(".live-ov"); if (o) o.hidden = false; });
-      player.on(Hls.Events.ERROR, (_e, data) => { if (data.fatal) { stopHls(); fail("The camera video stopped. Check the camera connection; showing the latest analysed frame."); } });
-      player.attachMedia(video);
-      player.on(Hls.Events.MEDIA_ATTACHED, () => player.loadSource(`${apiBase()}${info.url}`));
-      video.play().catch(() => {});
-    } catch (err) { fail(err.message || "Could not start the camera video"); }
+    player = createHlsPlayer(feed, { id, name: cam.name, onFail: (msg) => { hlsFailed = true; feedMode = ""; hlsNote = msg; toast(msg, "error", 7000); load().catch(() => {}); } });
+    await player.start();
   }
 
   async function load() {

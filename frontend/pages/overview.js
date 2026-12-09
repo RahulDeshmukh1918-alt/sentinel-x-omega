@@ -8,6 +8,7 @@ import { onEvents } from "../js/realtime.js";
 import { GoogleLiveMap } from "../js/gmap.js";
 import { LiveMap, camState, isResolved, legendHtml, provenance, reportIncidentDialog } from "../js/mapkit.js";
 import { bySeverity, icon, statusPill, statusText } from "../js/ui.js";
+import { EXTRA_HTML, mountExtras } from "./overview-extra.js";
 
 export function incidentRows(items, { compact = false } = {}) {
   if (!items.length) return html`<tr><td colspan="${compact ? 7 : 8}" class="empty">No incidents match.</td></tr>`;
@@ -94,6 +95,7 @@ export async function render(root, ctx = {}) {
     <div class="dateline"><span class="demo-tag" id="demo-tag">${DEMO_LABEL}</span><span class="when" id="when"></span><span class="spacer"></span><span id="srcnote"></span>
       <button type="button" class="abtn" id="toggle-demo" aria-pressed="false"></button></div>
     <div id="notice"></div>
+    <nav class="ov-nav" aria-label="Jump to a section">${[["kpis", "Summary"], ["dmap", "Live map"], ["cams", "Cameras"], ["x-video", "Live video"], ["recent", "Incidents"], ["x-alerts", "Alert history"], ["x-analytics", "Analytics"]].map(([id, t]) => html`<button type="button" class="chip" data-jump="${id}">${t}</button>`)}</nav>
     <section class="glass panel demobar" id="demobar" aria-label="Demo controls"></section>
     <section class="kpis6" id="kpis" aria-label="Key figures"></section>
     <div class="row-main">
@@ -129,7 +131,8 @@ export async function render(root, ctx = {}) {
     <div class="row-an2">
       <section class="glass panel" id="an-trend"></section>
       <section class="glass panel" id="an-cam"></section>
-    </div></div>`);
+    </div>
+    ${EXTRA_HTML}</div>`);
   const slot = (id, sig, fn) => { const k = JSON.stringify(sig); if (st.sigs[id] === k) return; st.sigs[id] = k; mount($(`#${id}`, root), fn()); };
   const head = (title, sub, extra = "") => html`<header class="panel-head"><div><h2>${title}</h2>${sub ? html`<div class="panel-sub">${sub}</div>` : ""}</div><div class="spacer"></div>${extra}</header>`;
 
@@ -512,6 +515,7 @@ export async function render(root, ctx = {}) {
     const vc = t.closest("[data-viewcam]"); if (vc) { selectCamera(Number(vc.dataset.viewcam), true); return; }
     const fc = t.closest("[data-focus]"); if (fc) return selectCamera(Number(fc.dataset.focus), true);
     const tr = t.closest("[data-track]"); if (tr) { const id = Number(tr.dataset.track); st.trackCam = st.trackCam === id ? null : id; st.sigs.sel = null; renderSel(); drawMap(); return; }
+    const jp = t.closest("[data-jump]"); if (jp) { const el = document.getElementById(jp.dataset.jump) || root.querySelector(`#${jp.dataset.jump}`); if (el) el.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); return; }
     const vb = t.closest("[data-vid]"); if (vb) return videoControl(vb);
     const cr = t.closest("[data-camrun]"); if (cr) return runCamera(cr);
     const dm = t.closest("[data-demo]"); if (dm) return demoControl(dm.dataset.demo);
@@ -537,10 +541,11 @@ export async function render(root, ctx = {}) {
   root.addEventListener("click", onClick); root.addEventListener("change", onFilter); window.addEventListener("sxsearch", onSearch);
 
   await refresh();
+  const offExtras = mountExtras(root, { refreshSummary: () => ctx.refreshSummary && ctx.refreshSummary() });
   const offEvents = onEvents(["incident.", "alert.", "camera."], () => { if (!st.forceDemo) refresh().catch(() => {}); }, 500);
   st.timer = setInterval(() => { if (!st.forceDemo && !document.hidden) refresh().catch(() => {}); }, POLL_MS);
   return () => {
-    offEvents(); clearInterval(st.timer); clearTimeout(st.hlTimer); window.removeEventListener("sxsearch", onSearch);
+    offEvents(); offExtras(); clearInterval(st.timer); clearTimeout(st.hlTimer); window.removeEventListener("sxsearch", onSearch);
     st.ev.forEach((u) => u && URL.revokeObjectURL(u)); st.snap.forEach((u) => u && URL.revokeObjectURL(u)); st.detUrl.forEach((u) => u && URL.revokeObjectURL(u));
     delete document.body.dataset.demoCounts; lm.destroy();
   };
