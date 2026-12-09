@@ -13,36 +13,12 @@ const STREAM_COLOR = { LIVE: "var(--ok)", DEMO: "var(--demo)", PROCESSING: "var(
 const empty = (msg) => html`<div class="cctv-note"><b>${msg}</b></div>`;
 const kpi = (name, value, sub, tone = "info") => html`<article class="glass kpi tone-${tone}"><div class="kpi-body"><div class="kpi-label">${name}</div><div class="kpi-value">${value}</div><div class="kpi-sub">${sub}</div></div></article>`;
 
-export async function render(root) {
-  const f = { days: "14", from: "", to: "", hazard: "", severity: "", camera: "" };
-  const cams = await api.cameras().catch(() => []);
-  mount(root, html`<div class="toolbar analytics-bar" role="group" aria-label="Analytics filters">
-      <label class="field"><span>Period</span><select id="f-days"><option value="1">Last 24 hours</option><option value="7">Last 7 days</option><option value="14" selected>Last 14 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option><option value="custom">Custom range…</option></select></label>
-      <label class="field custom" hidden><span>From</span><input type="date" id="f-from"></label>
-      <label class="field custom" hidden><span>To</span><input type="date" id="f-to"></label>
-      <label class="field"><span>Hazard</span><select id="f-hazard">${options(HAZARDS, "", { blank: "All hazards" })}</select></label>
-      <label class="field"><span>Severity</span><select id="f-severity">${options(SEVERITIES.slice().reverse(), "", { blank: "All severities" })}</select></label>
-      <label class="field"><span>Camera</span><select id="f-camera"><option value="">All cameras</option>${cams.map((c) => html`<option value="${c.id}">${c.code || ""} ${c.name}</option>`)}</select></label>
-      <div class="spacer"></div><span class="muted small" id="range-note"></span></div>
-    <p class="muted small" style="margin:0 0 10px">Computed from stored records for the selected range and filters. Camera figures show the current state. Demo-detector incidents are included and are not real-world detections.</p>
-    <div id="charts" class="grid"><div class="loading">Loading analytics…</div></div>`);
-
-  const params = () => {
-    const q = { hazard_type: f.hazard, severity: f.severity, camera_id: f.camera };
-    if (f.days === "custom" && f.from) {
-      q.date_from = new Date(`${f.from}T00:00:00`).toISOString();
-      if (f.to) q.date_to = new Date(`${f.to}T23:59:59`).toISOString();
-    } else q.days = f.days === "custom" ? 14 : f.days;
-    return q;
-  };
-
-  async function load() {
-    const a = await api.analytics(params());
+/** The whole analytics report (KPIs and every chart) for an /analytics response; also used by the Overview. */
+export function analyticsBody(a) {
     const inc = a.incidents, cm = a.cameras, rk = a.risk, rs = a.response;
     const day = (r) => r.date.slice(5);
-    $("#range-note", root).textContent = `${fmtTime(a.range.from).split(",")[0]} → ${fmtTime(a.range.to).split(",")[0]} · ${a.range.days} day(s), daily buckets in UTC`;
     const none = a.totals.incidents === 0;
-    $("#charts", root).innerHTML = String(html`
+    return html`
       <section class="kpis6">
         ${kpi("Incidents", a.totals.incidents, `${a.totals.alerts} alert(s) raised`)}
         ${kpi("Active", a.totals.active, `${inc.by_severity.CRITICAL} critical in range`, a.totals.active ? "warn" : "info")}
@@ -96,7 +72,36 @@ export async function render(root) {
         <section class="card"><div class="card-head"><h2>Response status</h2></div><div class="card-body">
           ${hbars(STATUSES.map((k) => [k, rs.incident_status[k]]), (k) => STATUS_COLOR[k])}
           <h4 class="sub-h">Alerts</h4>${hbars([["Active", rs.alert_lifecycle.ACTIVE], ["Acknowledged", rs.alert_lifecycle.ACKNOWLEDGED], ["Resolved", rs.alert_lifecycle.RESOLVED]], (k) => ({ Active: "var(--critical)", Acknowledged: "var(--accent)", Resolved: "var(--ok)" }[k]))}</div></section>
-      </div>`);
+      </div>`;
+}
+
+export async function render(root) {
+  const f = { days: "14", from: "", to: "", hazard: "", severity: "", camera: "" };
+  const cams = await api.cameras().catch(() => []);
+  mount(root, html`<div class="toolbar analytics-bar" role="group" aria-label="Analytics filters">
+      <label class="field"><span>Period</span><select id="f-days"><option value="1">Last 24 hours</option><option value="7">Last 7 days</option><option value="14" selected>Last 14 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option><option value="custom">Custom range…</option></select></label>
+      <label class="field custom" hidden><span>From</span><input type="date" id="f-from"></label>
+      <label class="field custom" hidden><span>To</span><input type="date" id="f-to"></label>
+      <label class="field"><span>Hazard</span><select id="f-hazard">${options(HAZARDS, "", { blank: "All hazards" })}</select></label>
+      <label class="field"><span>Severity</span><select id="f-severity">${options(SEVERITIES.slice().reverse(), "", { blank: "All severities" })}</select></label>
+      <label class="field"><span>Camera</span><select id="f-camera"><option value="">All cameras</option>${cams.map((c) => html`<option value="${c.id}">${c.code || ""} ${c.name}</option>`)}</select></label>
+      <div class="spacer"></div><span class="muted small" id="range-note"></span></div>
+    <p class="muted small" style="margin:0 0 10px">Computed from stored records for the selected range and filters. Camera figures show the current state. Demo-detector incidents are included and are not real-world detections.</p>
+    <div id="charts" class="grid"><div class="loading">Loading analytics…</div></div>`);
+
+  const params = () => {
+    const q = { hazard_type: f.hazard, severity: f.severity, camera_id: f.camera };
+    if (f.days === "custom" && f.from) {
+      q.date_from = new Date(`${f.from}T00:00:00`).toISOString();
+      if (f.to) q.date_to = new Date(`${f.to}T23:59:59`).toISOString();
+    } else q.days = f.days === "custom" ? 14 : f.days;
+    return q;
+  };
+
+  async function load() {
+    const a = await api.analytics(params());
+    $("#range-note", root).textContent = `${fmtTime(a.range.from).split(",")[0]} → ${fmtTime(a.range.to).split(",")[0]} · ${a.range.days} day(s), daily buckets in UTC`;
+    $("#charts", root).innerHTML = String(analyticsBody(a));
   }
 
   const reload = () => load().catch((err) => { if (err.status !== 401) errorToast(err); });

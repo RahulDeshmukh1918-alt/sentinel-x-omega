@@ -734,3 +734,25 @@ a.pill.bad:hover { filter: brightness(1.15); }
 }
 [hidden] { display: none !important; }
 .feed-frame .ov.live-ov { top: 8px; left: 8px; bottom: auto; background: rgba(22, 217, 176, 0.92); color: #02140f; font-weight: 700; letter-spacing: 0.05em; font-size: 10.5px; }
+
+/* ---- Overview: section nav, live video, alert history, analytics ---- */
+.ov-nav { position: sticky; top: 84px; z-index: 15; display: flex; gap: 8px; flex-wrap: wrap; padding: 8px 10px; border-radius: 14px; background: rgba(10, 16, 30, 0.82); backdrop-filter: blur(14px); border: 1px solid var(--border); }
+.ov-nav .chip { min-height: 34px; padding: 0 14px; font-size: 12.5px; }
+.ov2 > section, .ov2 .row-main, .ov2 .row-mon { scroll-margin-top: 140px; }
+.ov2 { gap: 18px; }
+.x-feed { min-height: 120px; border-radius: 12px; overflow: hidden; background: #060b16; border: 1px solid var(--border); }
+.x-feed .feed-frame { aspect-ratio: 16 / 9; max-height: 560px; margin: 0 auto; }
+.x-feed video { width: 100%; height: 100%; object-fit: contain; background: #000; display: block; }
+.x-vctl { display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; }
+.x-cams { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+.x-cams .chip { min-height: 34px; font-size: 12.5px; }
+.field.inline { display: inline-flex; flex-direction: column; gap: 2px; }
+.x-title { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin: 6px 2px 10px; }
+.x-title h2 { margin: 0; font: 700 18px var(--font-head); }
+.x-an { display: flex; flex-direction: column; gap: 14px; }
+.x-an .section-h { margin: 8px 2px 0; font: 700 14px var(--font-head); letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-dim); }
+.x-an .card { background: var(--glass-bg, rgba(255, 255, 255, 0.04)); border: 1px solid var(--border); border-radius: 16px; }
+
+/* ---- Locations: the map is the main element, full width and tall ---- */
+.map-layout { height: max(700px, calc(100vh - 150px)); grid-template-columns: minmax(0, 1fr) 340px; }
+@media (max-width: 1100px) { .map-layout { grid-template-columns: minmax(0, 1fr); height: auto; } .map-layout .map-wrap { height: 70vh; min-height: 460px; } .map-panel { border-left: 0; border-top: 1px solid var(--border); } }
