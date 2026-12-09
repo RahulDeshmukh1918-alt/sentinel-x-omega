@@ -253,8 +253,9 @@ acknowledge/resolve, filters, toolbar, refresh, auth-failure fallback). It has *
   `Trained model: <name>` when a model is loaded).
 * **Live sources.** `RTSP` cameras accept RTSP/RTSPS/HTTP(S) stream URLs and `WEBCAM` cameras a local device index; both are read
   by OpenCV in the backend (the browser never plays RTSP). Real cameras are shown in the browser as their *latest analysed frame*
-  (boxes drawn from the detector's real output), not as a re-streamed video: no HLS/WebRTC transcoder is included. Prerecorded
+  (boxes drawn from the detector's real output). **RTSP cameras can also be watched as video:** when `ffmpeg` is available the Camera page offers *Live video* (HLS, see below). Prerecorded
   clips play in a `<video>` and carry a `DEMO FOOTAGE · not live` label. Uploaded files are analysed on **Live monitoring**.
+* **HLS live video (RTSP cameras).** The backend runs one `ffmpeg` per watched camera (RTSP over TCP, re-encoded to H.264 without audio, 2 s segments, rolling 6-segment playlist in `data/hls/<id>/`) and the page plays it with the vendored hls.js (`frontend/vendor/hls/`, Apache-2.0). `ffmpeg` must be on the PATH, set in `FFMPEG_PATH`, or provided by `pip install -r requirements-hls.txt`; without it the button is hidden and the analysed frame is shown. Streams start when an operator opens *Live video* (`POST /cameras/{id}/stream`), stop when the view changes or after `HLS_IDLE_SECONDS` (30) without playlist requests, and are limited to `HLS_MAX_STREAMS` (4). The *LIVE VIDEO* label appears only once segments are really arriving; video is a few seconds behind. Limits: RTSP cameras only (demo clips already play directly; USB webcams are not supported because the detector already holds the device); needs a browser with Media Source Extensions (not iPhone Safari); the stream URL is on ffmpeg's command line, so it is visible to other local users in the process list (masked everywhere else); this transcodes video, so expect real CPU use per stream. Playback is independent of detection: a camera can show live video while its detection status is still *not monitored*.
 * **Reconnecting.** A live camera that cannot be opened or stops delivering frames goes `OFFLINE`, the job keeps retrying every
   `CAMERA_RECONNECT_SECONDS`, and monitoring resumes (camera `ONLINE`, then `LIVE`) as soon as frames arrive. Stopping the job ends the retries.
 * **Camera management** (Cameras page, admin): add, edit name/source/coordinates, enable or disable detection, choose hazard types,
@@ -357,7 +358,7 @@ curl examples: [docs/api/api.md](docs/api/api.md).
 |---|---|
 | Health | `GET /api/v1/health`, `GET /api/v1/map-config` |
 | Auth | `POST /api/v1/auth/login`, `GET /api/v1/auth/me` |
-| Cameras | `POST /cameras/test`, `POST /cameras/{id}/test`, `GET/POST /api/v1/cameras`, `GET/PUT/DELETE /api/v1/cameras/{id}`, `GET /cameras/{id}/video`, `GET/POST /api/v1/locations`, `PUT /locations/{id}` |
+| Cameras | `GET/POST/DELETE /cameras/{id}/stream`, `GET /cameras/{id}/stream/{file}` (HLS), `POST /cameras/test`, `POST /cameras/{id}/test`, `GET/POST /api/v1/cameras`, `GET/PUT/DELETE /api/v1/cameras/{id}`, `GET /cameras/{id}/video`, `GET/POST /api/v1/locations`, `PUT /locations/{id}` |
 | Detection | `GET /detection/status`, `POST /detection/analyze`, `POST /detection/start`, `POST /detection/stop`, `GET /detection/jobs/{id}`, `GET /detection/jobs/{id}/snapshot` |
 | Incidents | `GET/POST /api/v1/incidents`, `GET/PATCH /api/v1/incidents/{id}`, `PATCH /incidents/{id}/response-actions/{action_id}`, `GET /incidents/{id}/evidence` |
 | Alerts | `GET /api/v1/alerts` (filters: `lifecycle`, `status`, `severity`, `hazard_type`, `camera_id`, `has_location`, `q`), `PATCH /alerts/{id}/acknowledge`, `PATCH /alerts/{id}/resolve` |

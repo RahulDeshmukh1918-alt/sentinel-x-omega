@@ -25,6 +25,10 @@ def get_app_settings(request: Request) -> Settings:
     return request.app.state.settings
 
 
+def get_hls(request: Request):
+    return request.app.state.hls
+
+
 def get_job_manager(request: Request) -> DetectionJobManager:
     return request.app.state.job_manager
 

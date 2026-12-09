@@ -34,6 +34,7 @@ env/
 data/uploads/*
 !data/uploads/.gitkeep
 data/evidence/
+data/hls/
 data/sample_videos/*
 !data/sample_videos/.gitkeep
 data/test_data/*

@@ -113,6 +113,8 @@ class CameraOut(BaseModel):
     detection_enabled: bool = True
     hazard_types: list[str] | None = None
     reconnecting: bool = False
+    hls_available: bool = False            # RTSP camera and ffmpeg present: can be played as video via HLS
+    hls_active: bool = False
     detector: str | None = None            # e.g. "Detector: demo heuristic"
 
     @classmethod

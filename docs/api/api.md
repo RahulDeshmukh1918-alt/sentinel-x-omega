@@ -141,3 +141,14 @@ curl -s -H "$H" -X PATCH localhost:8000/api/v1/alerts/1/acknowledge
 filters by stream status. `POST /cameras` and `PUT /cameras/{id}` accept `latitude`, `longitude`, `address` (both coordinates together),
 `detection_enabled` and `hazard_types`. A source may be `env:NAME` for RTSP cameras: the stream URL is then read from the server's environment variable and never stored.
 Starting detection on a camera with `detection_enabled=false` returns 409 `DETECTION_DISABLED`.
+
+## HLS video (RTSP cameras)
+
+| Method | Path | Role | Notes |
+|---|---|---|---|
+| GET | `/cameras/{id}/stream` | viewer | `{available, active, ready, error, url}`; `ready` once ffmpeg has written segments; `error` is the masked reason when ffmpeg exited |
+| POST | `/cameras/{id}/stream` | operator | starts (or keeps alive) the stream; 422 `STREAM_NOT_SUPPORTED` for non-RTSP cameras, 503 `HLS_UNAVAILABLE` without ffmpeg, 429 at the stream limit |
+| DELETE | `/cameras/{id}/stream` | operator | stops it |
+| GET | `/cameras/{id}/stream/{file}` | viewer | playlist `index.m3u8` or segment `seg_NNNNN.ts` (names validated); accepts `Authorization` or `?access_token=` |
+
+Camera responses add `hls_available` (RTSP camera and ffmpeg present) and `hls_active`.

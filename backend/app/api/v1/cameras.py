@@ -11,7 +11,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
-from backend.app.api.deps import get_app_settings, get_current_user, get_job_manager, get_media_user, require_role
+from backend.app.api.deps import get_app_settings, get_current_user, get_hls, get_job_manager, get_media_user, require_role
 from backend.app.core.config import Settings
 from backend.app.core.enums import ACTIVE_INCIDENT_STATUSES, CameraStatus, SourceType, UserRole
 from backend.app.core.errors import AppError, conflict, not_found
@@ -24,6 +24,7 @@ from backend.app.services.demo_service import detection_method, video_info
 from backend.app.services.camera_status import current_hazard, detector_label, stream_status
 from backend.app.services.detection_service import DetectionJobManager, resolve_source_uri
 from backend.app.services.events import hub
+from backend.app.services.hls import PLAYLIST, SAFE_NAME, HlsManager
 from backend.app.ai.video_source import VideoSource, VideoSourceError
 
 router = APIRouter(tags=["cameras"])
@@ -51,7 +52,7 @@ def _check_location(db: Session, location_id: int | None) -> None:
 
 def _out(cam: Camera, jobs: DetectionJobManager, db: Session | None = None, settings: Settings | None = None,
          active: dict[int, int] | None = None, model_info: dict | None = None,
-         alert_counts: dict[int, int] | None = None) -> CameraOut:
+         alert_counts: dict[int, int] | None = None, hls: HlsManager | None = None) -> CameraOut:
     job = jobs.active_for_camera(cam.id)
     latest = job or jobs.latest_for_camera(cam.id)
     status = {"QUEUED": "ANALYSING", "RUNNING": "ANALYSING", "COMPLETED": "COMPLETED",
@@ -76,7 +77,9 @@ def _out(cam: Camera, jobs: DetectionJobManager, db: Session | None = None, sett
         stream_status=status_now, stream_label=_stream_label(cam, status_now, latest),
         last_frame_at=(latest.last_frame_at if latest and latest.last_frame_at else cam.last_seen_at),
         current_hazard=current_hazard(job), alerts_generated=(alert_counts or {}).get(cam.id, 0),
-        reconnecting=bool(job and job.reconnecting), detector=detector_label(model_info))
+        reconnecting=bool(job and job.reconnecting), detector=detector_label(model_info),
+        hls_available=bool(hls and cam.source_type == SourceType.RTSP and hls.available()),
+        hls_active=bool(hls and hls.status(cam.id)["active"]))
     return CameraOut.from_camera(cam, job.id if job else None, **extra)
 
 
@@ -112,18 +115,18 @@ def list_cameras(status: CameraStatus | None = Query(None),
                  stream: Literal["LIVE", "DEMO", "PROCESSING", "OFFLINE", "ERROR"] | None = Query(
                      None, description="filter by derived stream status"), db: Session = Depends(get_db),
                  jobs: DetectionJobManager = Depends(get_job_manager), settings: Settings = Depends(get_app_settings),
-                 _: User = Depends(get_current_user)):
+                 hls: HlsManager = Depends(get_hls), _: User = Depends(get_current_user)):
     q = select(Camera).options(selectinload(Camera.location)).order_by(Camera.id)
     if status is not None:
         q = q.where(Camera.status == status)
     active, info, alerts = _active_counts(db), jobs.provider.get()[1].as_dict(), _alert_counts(db)
-    cams = [_out(c, jobs, db, settings, active, info, alerts) for c in db.scalars(q)]
+    cams = [_out(c, jobs, db, settings, active, info, alerts, hls) for c in db.scalars(q)]
     return [c for c in cams if stream is None or c.stream_status == stream]
 
 
 @router.post("/cameras", response_model=CameraOut, status_code=201)
 def create_camera(body: CameraCreate, db: Session = Depends(get_db), settings: Settings = Depends(get_app_settings),
-                  jobs: DetectionJobManager = Depends(get_job_manager),
+                  jobs: DetectionJobManager = Depends(get_job_manager), hls: HlsManager = Depends(get_hls),
                   user: User = Depends(require_role(UserRole.ADMIN))):
     uri = _validated_uri(settings, body.source_type, body.source_uri)
     _check_location(db, body.location_id)
@@ -145,7 +148,7 @@ def create_camera(body: CameraCreate, db: Session = Depends(get_db), settings: S
                           f"{mask_credentials(uri)})", user_id=user.id, entity_type="camera", entity_id=cam.id)
     db.commit()
     hub.publish("camera.updated", camera_id=cam.id)
-    return _out(_get_camera(db, cam.id), jobs, db, settings)
+    return _out(_get_camera(db, cam.id), jobs, db, settings, hls=hls)
 
 
 @router.post("/cameras/test", tags=["cameras"], summary="Test a camera source before saving it")
@@ -213,8 +216,9 @@ def _new_location(db: Session, camera_name: str, lat: float, lon: float, address
 
 @router.get("/cameras/{camera_id}", response_model=CameraOut)
 def get_camera(camera_id: int, db: Session = Depends(get_db), jobs: DetectionJobManager = Depends(get_job_manager),
-               settings: Settings = Depends(get_app_settings), _: User = Depends(get_current_user)):
-    return _out(_get_camera(db, camera_id), jobs, db, settings)
+               settings: Settings = Depends(get_app_settings), hls: HlsManager = Depends(get_hls),
+               _: User = Depends(get_current_user)):
+    return _out(_get_camera(db, camera_id), jobs, db, settings, hls=hls)
 
 
 @router.get("/cameras/{camera_id}/video", responses={200: {"content": {"video/*": {}}}})
@@ -237,7 +241,7 @@ def camera_video(camera_id: int, db: Session = Depends(get_db), settings: Settin
 @router.put("/cameras/{camera_id}", response_model=CameraOut)
 def update_camera(camera_id: int, body: CameraUpdate, db: Session = Depends(get_db),
                   settings: Settings = Depends(get_app_settings), jobs: DetectionJobManager = Depends(get_job_manager),
-                  user: User = Depends(require_role(UserRole.ADMIN))):
+                  hls: HlsManager = Depends(get_hls), user: User = Depends(require_role(UserRole.ADMIN))):
     cam = _get_camera(db, camera_id)
     data = body.model_dump(exclude_unset=True)
     if not data:
@@ -286,22 +290,81 @@ def update_camera(camera_id: int, body: CameraUpdate, db: Session = Depends(get_
     db.commit()
     db.refresh(cam)
     hub.publish("camera.updated", camera_id=camera_id)
-    return _out(_get_camera(db, camera_id), jobs, db, settings)
+    return _out(_get_camera(db, camera_id), jobs, db, settings, hls=hls)
 
 
 @router.delete("/cameras/{camera_id}", status_code=204, response_class=Response)
 def delete_camera(camera_id: int, db: Session = Depends(get_db), jobs: DetectionJobManager = Depends(get_job_manager),
+                  hls: HlsManager = Depends(get_hls),
                   user: User = Depends(require_role(UserRole.ADMIN))):
     cam = _get_camera(db, camera_id)
     if jobs.active_for_camera(camera_id):
         raise conflict("DETECTION_ALREADY_RUNNING", "stop monitoring before deleting the camera")
     name = cam.name
+    hls.stop(camera_id)
     db.delete(cam)  # incidents keep their history; camera_id becomes NULL
     AuditAgent(db).record("CAMERA_DELETED", "cameras", f"camera '{name}' deleted", user_id=user.id,
                           entity_type="camera", entity_id=camera_id)
     db.commit()
     hub.publish("camera.updated", camera_id=camera_id, deleted=True)
     return Response(status_code=204)
+
+
+# ------------------------------------------------------------------ HLS video (real cameras)
+def _stream_info(cam: Camera, hls: HlsManager) -> dict:
+    st = hls.status(cam.id)
+    return {"available": cam.source_type == SourceType.RTSP and hls.available(), **st,
+            "url": f"/api/v1/cameras/{cam.id}/stream/{PLAYLIST}" if st["active"] else None}
+
+
+@router.get("/cameras/{camera_id}/stream", summary="State of the camera's HLS video")
+def stream_state(camera_id: int, db: Session = Depends(get_db), hls: HlsManager = Depends(get_hls),
+                 _: User = Depends(get_current_user)) -> dict:
+    return _stream_info(_get_camera(db, camera_id), hls)
+
+
+@router.post("/cameras/{camera_id}/stream", summary="Start (or keep alive) the camera's HLS video")
+def start_stream(camera_id: int, db: Session = Depends(get_db), hls: HlsManager = Depends(get_hls),
+                 user: User = Depends(require_role(UserRole.OPERATOR))) -> dict:
+    """RTSP cameras only: ffmpeg converts the stream to HLS for the browser. It stops by itself when unwatched."""
+    cam = _get_camera(db, camera_id)
+    if cam.source_type != SourceType.RTSP:
+        raise AppError(422, "STREAM_NOT_SUPPORTED",
+                       "HLS video is for RTSP/IP cameras; demo clips play directly and webcams are not supported")
+    if not hls.available():
+        raise AppError(503, "HLS_UNAVAILABLE", "ffmpeg was not found: install it, set FFMPEG_PATH, "
+                       "or pip install -r requirements-hls.txt")
+    try:
+        hls.start(cam.id, resolve_source_uri(cam.source_uri))
+    except VideoSourceError as exc:
+        raise AppError(409, "CAMERA_UNAVAILABLE", exc.message)
+    except RuntimeError as exc:
+        raise AppError(429 if "at most" in str(exc) else 503, "HLS_START_FAILED", str(exc))
+    AuditAgent(db).record("HLS_STARTED", "cameras", f"video stream requested for camera '{cam.name}'",
+                          user_id=user.id, entity_type="camera", entity_id=cam.id)
+    db.commit()
+    return _stream_info(cam, hls)
+
+
+@router.delete("/cameras/{camera_id}/stream", status_code=204, response_class=Response)
+def stop_stream(camera_id: int, hls: HlsManager = Depends(get_hls),
+                _: User = Depends(require_role(UserRole.OPERATOR))):
+    hls.stop(camera_id)
+    return Response(status_code=204)
+
+
+@router.get("/cameras/{camera_id}/stream/{name}", responses={200: {"content": {"application/vnd.apple.mpegurl": {}}}})
+def stream_file(camera_id: int, name: str, hls: HlsManager = Depends(get_hls), _: User = Depends(get_media_user)):
+    """The playlist or a segment of the running HLS stream (the name is checked; nothing outside the stream folder)."""
+    if not SAFE_NAME.match(name):
+        raise not_found("stream file", name)
+    stream = hls.get(camera_id)
+    path = (stream.out_dir / name) if stream is not None else None
+    if path is None or not path.is_file():
+        raise not_found("stream file", name)
+    hls.touch(camera_id)
+    media = "application/vnd.apple.mpegurl" if name.endswith(".m3u8") else "video/mp2t"
+    return FileResponse(path, media_type=media, headers={"Cache-Control": "no-store"})
 
 
 # ------------------------------------------------------------------ locations

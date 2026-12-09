@@ -1,0 +1,2 @@
+# Optional: a bundled ffmpeg binary for HLS camera video (or install ffmpeg on the system / set FFMPEG_PATH)
+imageio-ffmpeg>=0.5
