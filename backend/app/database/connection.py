@@ -103,6 +103,11 @@ _ADDED_COLUMNS = {
         "code": "VARCHAR(20)",
         "scenario": "VARCHAR(32)",
         "is_demo": "BOOLEAN NOT NULL DEFAULT 0",
+        "detection_enabled": "BOOLEAN NOT NULL DEFAULT 1",
+        "hazard_types": "VARCHAR(255)",
+    },
+    "incidents": {
+        "resolved_at": "DATETIME",
     },
 }
 

@@ -4,6 +4,7 @@ import {
   fmtTime, hazardIcon, hbars, html, incId, label, mount, options, raw, relTime, severityBadge, sourceName, statusBadge, toast, riskMeter,
 } from "../js/dashboard.js";
 import { DEMO_CAMERAS, DEMO_HAZARD_MIX, DEMO_INCIDENTS, DEMO_LABEL, DEMO_LOCATIONS } from "../js/demo-data.js";
+import { onEvents } from "../js/realtime.js";
 import { GoogleLiveMap } from "../js/gmap.js";
 import { LiveMap, camState, isResolved, legendHtml, provenance, reportIncidentDialog } from "../js/mapkit.js";
 import { bySeverity, icon, statusPill, statusText } from "../js/ui.js";
@@ -53,20 +54,19 @@ export async function render(root, ctx = {}) {
   // ---------------------------------------------------------------- data
   async function loadLive() {
     const midnight = new Date(); midnight.setHours(0, 0, 0, 0);
-    const [summary, inc, cams, locs, open, acked, today, det, demo, health] = await Promise.all([
+    const [summary, inc, cams, locs, open, critical, today, det, demo, health] = await Promise.all([
       api.summary(14), api.incidents({ page_size: 100 }), api.cameras(), api.locations(),
-      api.alerts({ status: "UNACKNOWLEDGED", page_size: 6 }), api.alerts({ status: "ACKNOWLEDGED", page_size: 100 }),
+      api.alerts({ page_size: 8 }), api.alerts({ severity: "CRITICAL", lifecycle: "ACTIVE", page_size: 1 }),
       api.incidents({ date_from: midnight.toISOString(), page_size: 1 }),
       api.detectionStatus().catch(() => null), api.demoStatus().catch(() => null), api.health().catch(() => null),
     ]);
-    const waits = acked.items.filter((a) => a.acknowledged_at).map((a) => new Date(a.acknowledged_at) - new Date(a.created_at)).filter((w) => w >= 0);
-    return { source: "live", summary, incidents: inc.items, totalIncidents: inc.total, cams, locs, alerts: open.items, alertsTotal: open.total,
-      ackAvg: waits.length ? waits.reduce((a, b) => a + b, 0) / waits.length : null, ackN: waits.length, today: today.total, det, demo, health };
+    return { source: "live", summary, incidents: inc.items, totalIncidents: inc.total, cams, locs, alerts: open.items, alertsTotal: summary.unacknowledged_alerts,
+      criticalAlerts: critical.total, ackAvg: summary.average_response_seconds === null ? null : summary.average_response_seconds * 1000, today: today.total, det, demo, health };
   }
   function loadDemo(reason) {
     const incidents = DEMO_INCIDENTS.map((i) => ({ ...i, is_demo: true, source: "DEMO_HEURISTIC", ...(st.local && st.local[i.id] || {}), peak_confidence: 0.91, description: "Illustrative demo incident, not a detection." }));
-    return { source: "demo", reason, summary: null, incidents, totalIncidents: incidents.length, cams: DEMO_CAMERAS, locs: DEMO_LOCATIONS, alerts: [], alertsTotal: 0,
-      ackAvg: 102000, ackN: 0, today: incidents.length, det: null, demo: null, health: null };
+    return { source: "demo", reason, summary: null, incidents, totalIncidents: incidents.length, cams: DEMO_CAMERAS, locs: DEMO_LOCATIONS, alerts: [], alertsTotal: 0, criticalAlerts: incidents.filter((i) => ACTIVE.includes(i.status) && i.severity === "CRITICAL").length,
+      ackAvg: 102000, today: incidents.length, det: null, demo: null, health: null };
   }
   async function load() {
     if (st.forceDemo) { st.d = loadDemo("chosen"); return; }
@@ -193,16 +193,17 @@ export async function render(root, ctx = {}) {
   }
   function renderKpis() {
     const d = st.d, sm = d.summary, act = active(), live = d.source === "live";
-    const online = live ? sm.online_cameras : d.cams.filter((c) => c.status === "ONLINE").length, total = live ? sm.total_cameras : d.cams.length;
-    const offline = d.cams.filter(isOff);
-    const monitoring = d.cams.filter((c) => c.monitoring_job_id || c.detection_status === "ANALYSING").length;
+    const by = (k) => d.cams.filter((c) => c.stream_status === k).length;
+    const risky = act.filter((i) => i.risk_score !== null && i.risk_score !== undefined);
+    const risk = live ? sm.overall_risk_score : (risky.length ? risky.reduce((a, i) => a + i.risk_score, 0) / risky.length : null);
+    const resolved = live ? sm.resolved_incidents : d.incidents.filter((i) => i.status === "RESOLVED").length;
     const kp = [
-      ["cameras", "Total cameras", total, `${d.cams.filter((c) => c.is_demo).length} demo placements`, "info"],
-      ["cameras", "Cameras online", online, `${monitoring} analysing now`, "ok"],
-      ["cameras", "Cameras offline", offline.length, offline.length ? offline.slice(0, 3).map(codeOf).join(", ") : "none reported offline", offline.length ? "warn" : "info"],
+      ["cameras", "Total cameras", live ? sm.total_cameras : d.cams.length, live ? `${by("LIVE")} live · ${by("DEMO")} demo · ${by("OFFLINE") + by("ERROR")} offline` : "simulated cameras", "info"],
       ["incidents", "Active incidents", live ? sm.active_incidents : act.length, `${act.filter((i) => i.is_demo).length} from the demo detector`, "warn"],
-      ["alerts", "Critical incidents", live ? sm.critical_incidents : act.filter((i) => i.severity === "CRITICAL").length, "need operator review", "critical"],
-      ["clock", "Incidents today", d.today, live ? "since 00:00 local time" : "illustrative", "info"],
+      ["alerts", "Critical alerts", d.criticalAlerts, d.criticalAlerts ? "unacknowledged, need review" : "none waiting", d.criticalAlerts ? "critical" : "info"],
+      ["check", "Resolved incidents", resolved, live ? `${sm.by_status.FALSE_ALARM} dismissed as false alarms` : "illustrative", "ok"],
+      ["clock", "Avg response time", d.ackAvg === null ? "—" : fmtDur(d.ackAvg), live ? "alert to acknowledgement" : "illustrative", "info"],
+      ["gauge", "Overall risk score", risk === null || risk === undefined ? "—" : Math.round(risk), risk === null || risk === undefined ? "no scored active incidents" : "mean of active incidents (0-100)", risk >= 75 ? "critical" : risk >= 50 ? "warn" : "info"],
     ];
     slot("kpis", kp, () => html`${kp.map(([ic, name, val, sub, tone]) => html`<article class="glass kpi tone-${tone}"><div class="tile">${icon(ic, 20)}</div>
       <div class="kpi-body"><div class="kpi-label">${name}</div><div class="kpi-value">${val}</div><div class="kpi-sub">${sub}</div></div></article>`)}`);
@@ -378,11 +379,20 @@ export async function render(root, ctx = {}) {
   }
   function renderAlerts() {
     const d = st.d;
-    slot("alerts", [d.source, d.alerts.map((a) => [a.id, a.status])], () =>
-      html`${head("Alerts and notifications", d.source === "demo" ? "Demo: no alert records" : `${d.alertsTotal} unacknowledged`, html`<a class="link-btn" href="#/alerts">All alerts →</a>`)}
-        ${d.alerts.length ? html`<ul class="alertlist">${d.alerts.map((a) => html`<li>${severityBadge(a.severity)}<div class="am"><div>${a.message}</div><div class="muted small"><a href="#/incident/${a.incident_id}">${incId(a.incident_id)}</a> · ${relTime(a.created_at)}</div></div>
-          ${canOperate ? html`<button type="button" class="abtn sm" data-ack-alert="${a.id}">Acknowledge</button>` : ""}</li>`)}</ul>`
-          : html`<div class="cctv-note"><b>No unacknowledged alerts.</b></div>`}`);
+    const LIFE = { ACTIVE: ["bad", "Active"], ACKNOWLEDGED: ["info", "Acknowledged"], RESOLVED: ["ok", "Resolved"] };
+    slot("alerts", [d.source, d.alerts.map((a) => [a.id, a.lifecycle, a.severity, a.risk_score]), st.selAlert], () =>
+      html`${head("Live alert feed", d.source === "demo" ? "Demo: no alert records" : `${d.alertsTotal} unacknowledged · latest ${d.alerts.length}`, html`<a class="link-btn" href="#/alerts">Alert history →</a>`)}
+        ${d.alerts.length ? html`<ul class="alertlist feed">${d.alerts.map((a) => html`<li class="${st.selAlert === a.id ? "sel" : ""} ${a.lifecycle === "RESOLVED" ? "done" : ""}" data-alert-row="${a.id}" data-incident="${a.incident_id}" tabindex="0">
+          <span class="tile hz-${a.severity}">${raw(hazardIcon(a.incident_type, 16))}</span>
+          <div class="am"><div><b>${label(a.incident_type)}</b> ${severityBadge(a.severity)} <span class="badge ${LIFE[a.lifecycle][0]}">${LIFE[a.lifecycle][1]}</span> ${a.is_demo ? demoBadge() : ""}</div>
+            <div class="muted small mono">ALT-${String(a.id).padStart(4, "0")} · ${incId(a.incident_id)} · ${relTime(a.created_at)} · risk ${a.risk_score === null ? "n/a" : Math.round(a.risk_score)}</div>
+            <div class="small dim">${a.camera_name ? `${a.camera_code || ""} ${a.camera_name}` : "no camera"} · ${a.has_location ? (a.location_name || "located") : html`<span class="noloc">Location unavailable</span>`}</div></div>
+          <div class="feed-acts">
+            <button type="button" class="abtn sm" data-locate-alert="${a.incident_id}" ${a.has_location ? "" : "disabled"} title="${a.has_location ? "Focus the map" : "Location unavailable"}">Locate</button>
+            ${canOperate && a.lifecycle === "ACTIVE" ? html`<button type="button" class="abtn sm" data-ack-alert="${a.id}">Acknowledge</button>` : ""}
+            ${canOperate && a.lifecycle !== "RESOLVED" ? html`<button type="button" class="abtn sm go" data-resolve-alert="${a.id}">Resolve</button>` : ""}</div></li>`)}</ul>`
+          : html`<div class="cctv-note"><b>No alerts yet.</b></div>`}
+        <p class="muted small" style="margin:8px 4px 0">Recommendation only. Nothing is sent to emergency services.</p>`);
   }
   function renderAnalytics() {
     const d = st.d, sm = d.summary, live = d.source === "live";
@@ -506,6 +516,11 @@ export async function render(root, ctx = {}) {
     const cr = t.closest("[data-camrun]"); if (cr) return runCamera(cr);
     const dm = t.closest("[data-demo]"); if (dm) return demoControl(dm.dataset.demo);
     const a = t.closest("[data-act]"); if (a) return act(a.dataset.act, Number(a.dataset.id));
+    const la = t.closest("[data-locate-alert]"); if (la) { st.selAlert = null; return select(Number(la.dataset.locateAlert), true); }
+    const ra = t.closest("[data-resolve-alert]");
+    if (ra) { ra.disabled = true; try { await api.resolveAlert(ra.dataset.resolveAlert); toast("Resolved: the alert and incident stay in the history", "success"); await refresh(); if (ctx.refreshSummary) ctx.refreshSummary(); } catch (err) { errorToast(err); ra.disabled = false; } return; }
+    const fr = t.closest("[data-alert-row]");
+    if (fr && !t.closest("button,a")) { st.selAlert = Number(fr.dataset.alertRow); st.sigs.alerts = null; renderAlerts(); return select(Number(fr.dataset.incident), true); }
     const al = t.closest("[data-ack-alert]");
     if (al) { al.disabled = true; try { await api.acknowledge(al.dataset.ackAlert); toast("Alert acknowledged", "success"); await refresh(); if (ctx.refreshSummary) ctx.refreshSummary(); } catch (err) { errorToast(err); al.disabled = false; } return; }
     const dd = t.closest("[data-demo-detail]"); if (dd) { e.preventDefault(); toast("Demo incident: there is no detail page. Use live data to open real incidents.", "info"); return; }
@@ -522,9 +537,10 @@ export async function render(root, ctx = {}) {
   root.addEventListener("click", onClick); root.addEventListener("change", onFilter); window.addEventListener("sxsearch", onSearch);
 
   await refresh();
+  const offEvents = onEvents(["incident.", "alert.", "camera."], () => { if (!st.forceDemo) refresh().catch(() => {}); }, 500);
   st.timer = setInterval(() => { if (!st.forceDemo && !document.hidden) refresh().catch(() => {}); }, POLL_MS);
   return () => {
-    clearInterval(st.timer); clearTimeout(st.hlTimer); window.removeEventListener("sxsearch", onSearch);
+    offEvents(); clearInterval(st.timer); clearTimeout(st.hlTimer); window.removeEventListener("sxsearch", onSearch);
     st.ev.forEach((u) => u && URL.revokeObjectURL(u)); st.snap.forEach((u) => u && URL.revokeObjectURL(u)); st.detUrl.forEach((u) => u && URL.revokeObjectURL(u));
     delete document.body.dataset.demoCounts; lm.destroy();
   };

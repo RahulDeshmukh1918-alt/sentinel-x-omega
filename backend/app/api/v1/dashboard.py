@@ -52,7 +52,13 @@ def summary(days: int = Query(14, ge=1, le=90), db: Session = Depends(get_db),
     daily = [DailyCount(date=(start + timedelta(days=i)).date().isoformat(),
                         count=per_day.get((start + timedelta(days=i)).date().isoformat(), 0)) for i in range(days)]
 
+    ack_times = [(as_utc(a) - as_utc(c)).total_seconds() for a, c in db.execute(
+        select(Alert.acknowledged_at, Alert.created_at).where(Alert.acknowledged_at.is_not(None)))]
+    active_risk = db.scalar(select(func.avg(Incident.risk_score)).where(active, Incident.risk_score.is_not(None)))
     return DashboardSummary(
+        average_response_seconds=round(sum(ack_times) / len(ack_times), 1) if ack_times else None,
+        overall_risk_score=round(active_risk, 1) if active_risk is not None else None,
+        offline_cameras=db.scalar(select(func.count(Camera.id)).where(Camera.status == CameraStatus.OFFLINE)) or 0,
         generated_at=now,
         active_incidents=_count(db, active),
         critical_incidents=_count(db, active, Incident.severity == Severity.CRITICAL),

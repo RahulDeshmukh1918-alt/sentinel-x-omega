@@ -31,5 +31,10 @@ class DashboardSummary(BaseModel):
     average_peak_confidence: float | None = None
     # alert lifecycle: active = unacknowledged; dismissed = acknowledged and parent incident marked FALSE_ALARM
     alert_states: dict[str, int] = {}
+    # control-room cards: alert-to-acknowledgement mean (None until something was acknowledged) and the mean risk
+    # score of the incidents that are active now (None when there are none)
+    average_response_seconds: float | None = None
+    overall_risk_score: float | None = None
+    offline_cameras: int = 0
     model: dict[str, Any]
     active_jobs: int

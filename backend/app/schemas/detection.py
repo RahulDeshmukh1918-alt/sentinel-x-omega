@@ -44,6 +44,9 @@ class JobOut(BaseModel):
     location_id: int | None = None
     accident_classifier_used: bool = False
     current_clip: str | None = None
+    last_frame_at: UTCDateTime | None = None
+    reconnecting: bool = False
+    reconnect_attempts: int = 0
 
 
 class DetectionStatusOut(BaseModel):

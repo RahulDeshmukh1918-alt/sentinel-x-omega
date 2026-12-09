@@ -45,3 +45,44 @@ class Alert(CreatedAtMixin, Base):
     def location_name(self) -> str | None:
         inc = self.incident
         return inc.location.name if inc is not None and inc.location is not None else None
+
+    # Geography and lifecycle for the map and the alert feed. The location is the parent incident's: the camera's
+    # stored placement for camera incidents. Nothing is invented: no coordinates -> None ("Location unavailable").
+    @property
+    def camera_id(self) -> int | None:
+        return self.incident.camera_id if self.incident is not None else None
+
+    @property
+    def camera_code(self) -> str | None:
+        inc = self.incident
+        return inc.camera.code if inc is not None and inc.camera is not None else None
+
+    @property
+    def latitude(self) -> float | None:
+        inc = self.incident
+        return inc.location.latitude if inc is not None and inc.location is not None else None
+
+    @property
+    def longitude(self) -> float | None:
+        inc = self.incident
+        return inc.location.longitude if inc is not None and inc.location is not None else None
+
+    @property
+    def has_location(self) -> bool:
+        return self.latitude is not None and self.longitude is not None
+
+    @property
+    def risk_score(self) -> float | None:
+        return self.incident.risk_score if self.incident is not None else None
+
+    @property
+    def is_demo(self) -> bool:
+        return self.incident is not None and self.incident.source.value == "DEMO_HEURISTIC"
+
+    @property
+    def lifecycle(self) -> str:
+        """ACTIVE (not yet seen) / ACKNOWLEDGED (seen, incident still open) / RESOLVED (incident closed)."""
+        inc = self.incident
+        if inc is not None and inc.status.value in ("RESOLVED", "FALSE_ALARM"):
+            return "RESOLVED"
+        return "ACKNOWLEDGED" if self.status.value == "ACKNOWLEDGED" else "ACTIVE"

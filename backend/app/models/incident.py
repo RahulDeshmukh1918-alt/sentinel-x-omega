@@ -33,6 +33,8 @@ class Incident(TimestampMixin, Base):
     detection_timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     last_detection_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     peak_confidence: Mapped[float | None] = mapped_column(Float)
+    # when an operator resolved / dismissed the incident (cleared on re-open); drives resolution-time analytics
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     frames_observed: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
     camera = relationship("Camera", back_populates="incidents")

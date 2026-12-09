@@ -114,6 +114,10 @@ export const api = {
 
   alerts: (query) => request("GET", "/alerts", { query }),
   acknowledge: (id) => request("PATCH", `/alerts/${id}/acknowledge`),
+  resolveAlert: (id) => request("PATCH", `/alerts/${id}/resolve`),
+  analytics: (query) => request("GET", "/analytics", { query }),
+  testCamera: (id) => request("POST", `/cameras/${id}/test`),
+  testSource: (data) => request("POST", "/cameras/test", { body: data }),
 
   detectionStatus: () => request("GET", "/detection/status"),
   demoStatus: () => request("GET", "/demo/status"),

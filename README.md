@@ -242,6 +242,48 @@ and with a stand-in for `google.maps` that checks this app's own wiring (markers
 acknowledge/resolve, filters, toolbar, refresh, auth-failure fallback). It has **not** been run against real Google Maps
 (no key was available), so check the roads, satellite view and dark style with your key before relying on it.
 
+### Control-room upgrade: live cameras, alert lifecycle, analytics, real-time updates
+
+* **Camera stream status** (`stream_status`, derived by `services/camera_status.py` from the real connection state):
+  `LIVE` (an RTSP/IP or USB source that is connected and delivered a frame in the last 10 s), `DEMO` (a prerecorded clip;
+  never reported as live, even while it is being analysed), `PROCESSING` (live source started, no frame yet),
+  `OFFLINE` (unreachable, connection lost, or not being monitored) and `ERROR` (processing failed for another reason).
+  Cameras also report `last_frame_at`, `current_hazard` (hazard, confidence and time, only while recent),
+  `alerts_generated`, `detection_enabled`, `hazard_types` and the detector label (`Detector: demo heuristic`, or
+  `Trained model: <name>` when a model is loaded).
+* **Live sources.** `RTSP` cameras accept RTSP/RTSPS/HTTP(S) stream URLs and `WEBCAM` cameras a local device index; both are read
+  by OpenCV in the backend (the browser never plays RTSP). Real cameras are shown in the browser as their *latest analysed frame*
+  (boxes drawn from the detector's real output), not as a re-streamed video: no HLS/WebRTC transcoder is included. Prerecorded
+  clips play in a `<video>` and carry a `DEMO FOOTAGE · not live` label. Uploaded files are analysed on **Live monitoring**.
+* **Reconnecting.** A live camera that cannot be opened or stops delivering frames goes `OFFLINE`, the job keeps retrying every
+  `CAMERA_RECONNECT_SECONDS`, and monitoring resumes (camera `ONLINE`, then `LIVE`) as soon as frames arrive. Stopping the job ends the retries.
+* **Camera management** (Cameras page, admin): add, edit name/source/coordinates, enable or disable detection, choose hazard types,
+  **Test connection** (`POST /cameras/test`, `POST /cameras/{id}/test`: opens the source, decodes one frame, never returns the URL) and remove.
+  Coordinates create (or update) the camera's own location record, so cameras, incidents and alerts share one geographic source.
+  Camera responses only ever carry the masked source (`rtsp://***@host/path`). **Credentials:** the database stores the URL as given
+  (there is no encryption-at-rest dependency), so for real deployments enter `env:CAM1_URL` as the source and put the full URL in the
+  server's environment variable `CAM1_URL`; then no credentials are stored in the database at all.
+* **Alerts carry geography and a lifecycle.** Each alert exposes `camera_id`, `camera_code`, `latitude`, `longitude`, `has_location`,
+  `risk_score`, `is_demo` and `lifecycle` (`ACTIVE` → `ACKNOWLEDGED` → `RESOLVED`). The location is the parent incident's (the camera's stored
+  placement); nothing is invented, and an alert without coordinates is listed as *Location unavailable* and left off the map.
+  `PATCH /alerts/{id}/resolve` resolves the incident (and acknowledges its alerts); resolved alerts and incidents stay in history and on the map (faded).
+  Incidents now store `resolved_at`.
+* **Detection to alert.** Detection → camera lookup → camera coordinates → risk score (existing risk agent) → incident (merged into an open
+  incident for the same camera and hazard inside the cooldown, `INCIDENT_DEDUP_WINDOW_SECONDS`) → alert → audit → event. When the hazard
+  disappears the incident stays open until an operator resolves it.
+* **Analytics.** `GET /analytics` returns, for a date range and optional hazard/severity/camera filters: incidents by hazard, severity and
+  status, incidents over time (total / critical / resolved per UTC day), active vs resolved, camera network counts and stream status,
+  risk average/maximum/distribution/highest incidents/critical trend, acknowledgement and resolution times, and alert/incident
+  status distributions. The Analytics page renders only these figures.
+* **Real time.** `WS /api/v1/ws/events?token=<bearer>` pushes `incident.created|updated`, `alert.created|updated`, `camera.status|updated` and
+  `detection` events; the dashboard refetches on them and falls back to polling when the socket is down (the top bar shows
+  *Live updates* or *Polling*). The hub is in-process (single server worker); a multi-worker deployment would need a message broker.
+* **UI.** Top bar: system status, detector label, active-alert count, `DEMO MODE`, update-channel state, date and time. Summary cards:
+  total cameras, active incidents, critical alerts, resolved incidents, average response time, overall risk score.
+  **Alert history** is a live feed with Active / Acknowledged / Resolved / All tabs, search by incident ID or camera, hazard and severity
+  filters, *Locate* (focuses and highlights the map marker), *Acknowledge*, *Resolve* and *Dismiss*.
+  Recommendation only. Nothing is sent to emergency services.
+
 ### Seven-camera smart-city demo
 
 `python scripts/setup/seed_demo.py` (idempotent; the dashboard's **Start Multi-Hazard Demo** does the same) creates
@@ -315,10 +357,12 @@ curl examples: [docs/api/api.md](docs/api/api.md).
 |---|---|
 | Health | `GET /api/v1/health`, `GET /api/v1/map-config` |
 | Auth | `POST /api/v1/auth/login`, `GET /api/v1/auth/me` |
-| Cameras | `GET/POST /api/v1/cameras`, `GET/PUT/DELETE /api/v1/cameras/{id}`, `GET /cameras/{id}/video`, `GET/POST /api/v1/locations`, `PUT /locations/{id}` |
+| Cameras | `POST /cameras/test`, `POST /cameras/{id}/test`, `GET/POST /api/v1/cameras`, `GET/PUT/DELETE /api/v1/cameras/{id}`, `GET /cameras/{id}/video`, `GET/POST /api/v1/locations`, `PUT /locations/{id}` |
 | Detection | `GET /detection/status`, `POST /detection/analyze`, `POST /detection/start`, `POST /detection/stop`, `GET /detection/jobs/{id}`, `GET /detection/jobs/{id}/snapshot` |
 | Incidents | `GET/POST /api/v1/incidents`, `GET/PATCH /api/v1/incidents/{id}`, `PATCH /incidents/{id}/response-actions/{action_id}`, `GET /incidents/{id}/evidence` |
-| Alerts | `GET /api/v1/alerts`, `PATCH /api/v1/alerts/{id}/acknowledge` |
+| Alerts | `GET /api/v1/alerts` (filters: `lifecycle`, `status`, `severity`, `hazard_type`, `camera_id`, `has_location`, `q`), `PATCH /alerts/{id}/acknowledge`, `PATCH /alerts/{id}/resolve` |
+| Analytics | `GET /api/v1/analytics` (range, hazard, severity, camera filters) |
+| Real time | `WS /api/v1/ws/events?token=…` |
 | Dashboard | `GET /api/v1/dashboard/summary` |
 | Demo | `GET /api/v1/demo/status`, `POST /demo/seed`, `POST /demo/start`, `POST /demo/stop`, `POST /demo/reset` |
 | System | `GET /api/v1/system/config`, `GET /api/v1/system/logs` |
@@ -340,7 +384,8 @@ Tables: `users`, `locations`, `cameras`, `incidents`, `detections`, `alerts`,
 | `DEFAULT_CONFIDENCE_THRESHOLD` / `CONFIDENCE_THRESHOLDS` | 0.50 / per hazard | detection filter |
 | `TEMPORAL_MIN_HITS` / `TEMPORAL_WINDOW_FRAMES` | 5 / 8 | confirmation rule |
 | `RISK_WEIGHT_*`, `HAZARD_SEVERITY_FACTORS`, `SEVERITY_BAND_*` | 0.4/0.3/0.3, see docs | risk model (design parameters) |
-| `INCIDENT_DEDUP_WINDOW_SECONDS` | 300 | merge window for repeated events |
+| `INCIDENT_DEDUP_WINDOW_SECONDS` | 300 | merge window (cooldown) for repeated events on the same camera and hazard |
+| `CAMERA_RECONNECT_SECONDS` | 5 | retry interval for a live (RTSP / webcam) camera that drops; 0 disables reconnecting |
 | `FILE_PLAYBACK_REALTIME` | `false` (`true` in `.env.example`) | pace file sources at their frame rate (dashboard demo) |
 | `EVIDENCE_DIR` | `data/evidence` | confirming frame stored per incident (git-ignored) |
 | `ACCIDENT_CLASSIFIER` | `auto` | `auto` = confirm demo collision candidates with the team classifier when installed; `off` |

@@ -19,6 +19,7 @@ from backend.app.schemas.incident import (
     ResponseActionOut, ResponseDecisionIn,
 )
 from backend.app.services.alert_service import AlertAgent
+from backend.app.services.events import hub
 from backend.app.services.detection_service import evidence_file
 from backend.app.services.incident_service import IncidentFilters, IncidentManagementAgent
 from backend.app.services.incident_workflow import persist_recommendations
@@ -71,6 +72,9 @@ def report_incident(body: IncidentCreate, db: Session = Depends(get_db),
                                        f"{label(inc.severity)} {label(inc.incident_type).lower()} reported manually "
                                        f"by {user.name}")
     db.commit()
+    hub.publish("incident.created", incident_id=inc.id, camera_id=inc.camera_id, severity=inc.severity.value,
+                hazard_type=inc.incident_type.value, is_demo=False)
+    hub.publish("alert.created", incident_id=inc.id, camera_id=inc.camera_id)
     return _detail(db, agent, inc.id)
 
 
@@ -86,6 +90,8 @@ def update_incident(incident_id: int, body: IncidentUpdate, db: Session = Depend
     agent.update(incident_id, user_id=user.id, status=body.status, severity=body.severity,
                  description=body.description, note=body.note, acknowledge_alerts=body.acknowledge_alerts)
     db.expire_all()
+    hub.publish("incident.updated", incident_id=incident_id, status=body.status.value if body.status else None)
+    hub.publish("alert.updated", incident_id=incident_id)
     return _detail(db, agent, incident_id)
 
 

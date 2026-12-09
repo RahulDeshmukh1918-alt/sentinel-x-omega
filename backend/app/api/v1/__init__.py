@@ -1,7 +1,7 @@
 from fastapi import APIRouter
 
-from backend.app.api.v1 import alerts, auth, cameras, dashboard, demo, detection, health, incidents, system
+from backend.app.api.v1 import alerts, auth, cameras, analytics, dashboard, demo, detection, events, health, incidents, system
 
 api_router = APIRouter(prefix="/api/v1")
-for module in (health, auth, cameras, detection, demo, incidents, alerts, dashboard, system):
+for module in (health, auth, cameras, detection, demo, incidents, alerts, dashboard, analytics, system, events):
     api_router.include_router(module.router)

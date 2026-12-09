@@ -111,6 +111,13 @@ export function statusBadge(s) {
   const text = { FALSE_ALARM: "Dismissed", UNACKNOWLEDGED: "Active" }[s] || String(s).replace(/_/g, " ");
   return html`<span class="badge ${cls}">${live ? raw('<span class="dot pulse"></span>') : ""}${text}</span>`;
 }
+/** Stream badge: the backend derives LIVE / DEMO / PROCESSING / OFFLINE / ERROR from the real connection state
+ *  (a prerecorded clip is never LIVE, an unreachable camera is never LIVE). */
+export function streamBadge(c) {
+  const st = c.stream_status || (c.source_type === "FILE" ? "DEMO" : c.status === "ONLINE" ? "LIVE" : "OFFLINE");
+  const cls = { LIVE: "ok", DEMO: "demo", PROCESSING: "info", OFFLINE: "outline", ERROR: "bad" }[st] || "outline";
+  return html`<span class="badge stream-${st} ${cls}" title="${c.stream_label || ""}">${st === "LIVE" ? raw('<span class="dot pulse"></span>') : ""}${st}</span>`;
+}
 export function riskMeter(score, severity) {
   if (score === null || score === undefined) return html`<span class="muted mono">n/a</span>`;
   return html`<span class="risk"><span class="risk-bar"><i style="width:${Math.min(100, score)}%;background:${raw(SEV_COLOR[severity] || "var(--low)")}"></i></span>${score.toFixed(1)}</span>`;
@@ -197,6 +204,36 @@ export function valueColumns(entries, { height = 300, color = "var(--accent)" } 
       <text class="cat" x="${x + bw * 0.3}" y="${height - 10}" text-anchor="middle">${escapeHtml(label(k))}</text>`;
   }).join("");
   return raw(`<div class="chart"><svg viewBox="0 0 ${w} ${height}" role="img" aria-label="column chart">${grid}<line x1="${pad.l}" x2="${w - pad.r}" y1="${pad.t + ih}" y2="${pad.t + ih}" stroke="var(--border-strong)"/>${bars}</svg></div>`);
+}
+
+/** Line chart for one or more series that share x labels: series = [{ name, color, points: [{label, value}] }]. */
+export function lineChart(series, { height = 200 } = {}) {
+  const pts = series[0] ? series[0].points : [];
+  if (!pts.length) return html`<div class="empty">No data</div>`;
+  const w = 1000, pad = { l: 34, r: 12, t: 12, b: 26 };
+  const max = Math.max(1, ...series.flatMap((s) => s.points.map((p) => p.value)));
+  const ih = height - pad.t - pad.b, iw = w - pad.l - pad.r;
+  const x = (i) => pad.l + (pts.length === 1 ? iw / 2 : (i / (pts.length - 1)) * iw);
+  const y = (v) => pad.t + ih - (v / max) * ih;
+  const every = Math.ceil(pts.length / 10);
+  const grid = [0, Math.ceil(max / 2), max].map((t) => `<line x1="${pad.l}" x2="${w - pad.r}" y1="${y(t)}" y2="${y(t)}" stroke="var(--border)"/><text x="${pad.l - 6}" y="${y(t) + 3}" text-anchor="end">${t}</text>`).join("");
+  const xl = pts.map((p, i) => (i % every === 0 ? `<text x="${x(i)}" y="${height - 6}" text-anchor="middle">${escapeHtml(p.label)}</text>` : "")).join("");
+  const lines = series.map((s) => {
+    const d = s.points.map((p, i) => `${i ? "L" : "M"}${x(i).toFixed(1)} ${y(p.value).toFixed(1)}`).join(" ");
+    const dots = s.points.map((p, i) => `<circle cx="${x(i).toFixed(1)}" cy="${y(p.value).toFixed(1)}" r="3.2" fill="${s.color}"><title>${escapeHtml(s.name)} · ${escapeHtml(p.label)}: ${p.value}</title></circle>`).join("");
+    return `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="2.2" stroke-linejoin="round"/>${dots}`;
+  }).join("");
+  const legend = series.map((s) => `<span><i class="lg-dot" style="background:${s.color}"></i>${escapeHtml(s.name)}</span>`).join("");
+  return raw(`<div class="chart"><svg viewBox="0 0 ${w} ${height}" role="img" aria-label="line chart">${grid}${xl}${lines}</svg><div class="chart-legend">${legend}</div></div>`);
+}
+
+/** "3m 05s" / "1h 12m" / "—" for a number of seconds. */
+export function fmtSeconds(s) {
+  if (s === null || s === undefined) return "—";
+  const n = Math.round(s);
+  if (n < 60) return `${n}s`;
+  if (n < 3600) return `${Math.floor(n / 60)}m ${String(n % 60).padStart(2, "0")}s`;
+  return `${Math.floor(n / 3600)}h ${String(Math.floor((n % 3600) / 60)).padStart(2, "0")}m`;
 }
 
 /** Ring chart: segments = [[label, value, colour], ...]; centre shows the total. */

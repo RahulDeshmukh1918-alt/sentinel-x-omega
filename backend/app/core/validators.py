@@ -7,6 +7,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 from backend.app.core.enums import SourceType
 
+ENV_REF = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")
 _SAFE_FILENAME = re.compile(r"[^A-Za-z0-9._-]+")
 
 
@@ -55,6 +56,11 @@ def validate_source(source_type: SourceType, uri: str, *, sample_dir: Path, allo
             raise SourceValidationError("WEBCAM source must be a device index between 0 and 16")
         return str(int(uri))
     if source_type == SourceType.RTSP:
+        if uri.lower().startswith("env:"):  # stream URL (with credentials) lives in a server environment variable
+            name = uri[4:].strip()
+            if not ENV_REF.fullmatch(name):
+                raise SourceValidationError("env: reference must be an environment variable name such as env:CAM1_RTSP_URL")
+            return f"env:{name}"
         parts = urlsplit(uri)
         if parts.scheme.lower() not in {"rtsp", "rtsps", "http", "https"} or not parts.hostname:
             raise SourceValidationError("RTSP source must be an rtsp://, rtsps:// or http(s):// URL with a host")

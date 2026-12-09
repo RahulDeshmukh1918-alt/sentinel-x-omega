@@ -1,8 +1,10 @@
 from __future__ import annotations
 
-from pydantic import BaseModel, Field
+from typing import Any
 
-from backend.app.core.enums import CameraStatus, SourceType
+from pydantic import BaseModel, Field, field_validator
+
+from backend.app.core.enums import CameraStatus, HazardType, SourceType
 from backend.app.core.validators import mask_credentials
 from backend.app.schemas.common import ORMModel, UTCDateTime
 
@@ -31,6 +33,12 @@ class LocationOut(ORMModel):
     created_at: UTCDateTime
 
 
+def _unique_hazards(value):
+    if value is None:
+        return None
+    return list(dict.fromkeys(value))
+
+
 class CameraCreate(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     source_type: SourceType
@@ -39,6 +47,14 @@ class CameraCreate(BaseModel):
         description="WEBCAM: device index ('0'); RTSP: stream URL; FILE: path relative to data/sample_videos",
     )
     location_id: int | None = None
+    # Placement: with latitude + longitude (and no location_id) the camera gets its own location record.
+    latitude: float | None = Field(default=None, ge=-90, le=90)
+    longitude: float | None = Field(default=None, ge=-180, le=180)
+    address: str | None = Field(default=None, max_length=255)
+    detection_enabled: bool = True
+    hazard_types: list[HazardType] | None = Field(default=None, description="None = every hazard the detector supports")
+
+    _dedupe = field_validator("hazard_types")(_unique_hazards)
 
 
 class CameraUpdate(BaseModel):
@@ -47,6 +63,19 @@ class CameraUpdate(BaseModel):
     source_uri: str | None = Field(default=None, min_length=1, max_length=500)
     location_id: int | None = None
     status: CameraStatus | None = None
+    latitude: float | None = Field(default=None, ge=-90, le=90)
+    longitude: float | None = Field(default=None, ge=-180, le=180)
+    address: str | None = Field(default=None, max_length=255)
+    detection_enabled: bool | None = None
+    hazard_types: list[HazardType] | None = None
+
+    _dedupe = field_validator("hazard_types")(_unique_hazards)
+
+
+class CameraTest(BaseModel):
+    """Connection test for a source that is not saved yet (a saved camera is tested with POST /cameras/{id}/test)."""
+    source_type: SourceType
+    source_uri: str = Field(min_length=1, max_length=500)
 
 
 class CameraOut(BaseModel):
@@ -75,6 +104,16 @@ class CameraOut(BaseModel):
     detection_status: str = "IDLE"         # ANALYSING | COMPLETED | STOPPED | FAILED | IDLE
     detection_method: str | None = None    # how this camera's hazard is detected, and whether it is a trained model
     active_incidents: int = 0
+    # live-camera fields
+    stream_status: str = "OFFLINE"         # LIVE | DEMO | PROCESSING | OFFLINE | ERROR (see services/camera_status.py)
+    stream_label: str | None = None        # one honest sentence about what the stream is
+    last_frame_at: UTCDateTime | None = None   # last frame the detector analysed (or the last one before a drop)
+    current_hazard: dict[str, Any] | None = None   # newest detection, only while it is recent
+    alerts_generated: int = 0
+    detection_enabled: bool = True
+    hazard_types: list[str] | None = None
+    reconnecting: bool = False
+    detector: str | None = None            # e.g. "Detector: demo heuristic"
 
     @classmethod
     def from_camera(cls, cam, job_id: str | None = None, **extra) -> "CameraOut":
@@ -86,5 +125,6 @@ class CameraOut(BaseModel):
             code=cam.code, address=cam.location.address if cam.location else None,
             latitude=cam.location.latitude if cam.location else None,
             longitude=cam.location.longitude if cam.location else None,
-            scenario=cam.scenario, is_demo=cam.is_demo, **extra,
+            scenario=cam.scenario, is_demo=cam.is_demo, detection_enabled=cam.detection_enabled,
+            hazard_types=cam.hazard_types.split(",") if cam.hazard_types else None, **extra,
         )

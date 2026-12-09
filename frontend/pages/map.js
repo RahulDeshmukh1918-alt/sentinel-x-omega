@@ -6,7 +6,7 @@
 //                 coloured by the worst severity seen there (all statuses, so resolved ones count too).
 // Clicking a pin, camera or hotspot shows it in the side panel without leaving the map. Everything comes
 // from the API and refreshes every 5 s. Street tiles need internet; markers are placed by stored coordinates.
-import { addBaseLayers, addMapTools, COVERAGE_M, createHeatLayer, loadLeaflet, MAX_PINS, OVERLAY_KEY, overlayPrefs, PUNE, reportIncidentDialog, SEV_WEIGHT } from "../js/mapkit.js";
+import { camState as mapkitCamState, addBaseLayers, addMapTools, COVERAGE_M, createHeatLayer, loadLeaflet, MAX_PINS, OVERLAY_KEY, overlayPrefs, PUNE, reportIncidentDialog, SEV_WEIGHT } from "../js/mapkit.js";
 import { locationDialog } from "../js/locpicker.js";
 import { GoogleLiveMap } from "../js/gmap.js";
 import { api, session } from "../js/api.js";
@@ -27,13 +27,8 @@ const CAM_KEY = "sentinel.mapCameras";
 const CAMERA_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8a2 2 0 012-2h2.5l1.5-2h6l1.5 2H19a2 2 0 012 2v10a2 2 0 01-2 2H5a2 2 0 01-2-2z"/><circle cx="12" cy="13" r="3.5"/></svg>';
 
 const sourceTag = (c) => (c.source_type === "FILE" ? "demo clip" : c.source_type === "WEBCAM" ? "webcam" : "RTSP stream");
-/** Camera state shown on the map: monitoring (job running) > online > offline/error > unknown. */
-function camState(c) {
-  if (c.monitoring_job_id) return ["monitoring", "Monitoring"];
-  if (c.status === "ONLINE") return ["online", "Online"];
-  if (c.status === "OFFLINE" || c.status === "ERROR") return ["offline", label(c.status)];
-  return ["unknown", "Not started"];
-}
+/** Camera state shown on the map (derived by the backend: LIVE / DEMO / PROCESSING / OFFLINE / ERROR). */
+const camState = mapkitCamState;
 const worst = (items) => items.reduce((w, i) => (SEV_RANK[i.severity] > SEV_RANK[w] ? i.severity : w), "LOW");
 const isApprox = (i) => !i.camera_id;
 
