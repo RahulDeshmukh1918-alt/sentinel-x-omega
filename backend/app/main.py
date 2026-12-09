@@ -26,6 +26,7 @@ from backend.app.core.errors import AppError
 from backend.app.core.logging import configure_logging
 from backend.app.database.connection import init_db
 from backend.app.services.detection_service import DetectionJobManager
+from backend.app.services.hls import HlsManager
 
 logger = logging.getLogger("sentinel")
 
@@ -66,6 +67,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         threading.Thread(target=app.state.job_manager.provider.get, name="detector-warmup", daemon=True).start()
         yield
         app.state.job_manager.stop_all()
+        app.state.hls.stop_all()
         logger.info("shutdown complete")
 
     app = FastAPI(
@@ -77,6 +79,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.state.settings = settings
     app.state.job_manager = DetectionJobManager(settings)
+    app.state.hls = HlsManager(settings)
 
     app.add_middleware(
         CORSMiddleware,

@@ -733,3 +733,4 @@ a.pill.bad:hover { filter: brightness(1.15); }
   .topnav #status-pills { flex-wrap: nowrap; }
 }
 [hidden] { display: none !important; }
+.feed-frame .ov.live-ov { top: 8px; left: 8px; bottom: auto; background: rgba(22, 217, 176, 0.92); color: #02140f; font-weight: 700; letter-spacing: 0.05em; font-size: 10.5px; }

@@ -166,6 +166,12 @@ class Settings(BaseModel):
     file_playback_realtime: bool = False
     # Annotated frame that confirmed each incident (one JPEG per incident; local only, git-ignored).
     evidence_dir: str = "data/evidence"
+    # --- HLS video for live cameras (needs the ffmpeg program; see services/hls.py) ----------------
+    ffmpeg_path: str = ""                   # empty: FFMPEG on PATH, else the imageio-ffmpeg binary if installed
+    hls_dir: str = "data/hls"
+    hls_idle_seconds: int = Field(default=30, ge=5, le=3600)   # a stream nobody is watching is stopped after this
+    hls_max_streams: int = Field(default=4, ge=1, le=16)
+    hls_segment_seconds: int = Field(default=2, ge=1, le=10)
 
     # ------------------------------------------------------------------
     @field_validator("model_class_map")
@@ -234,6 +240,10 @@ class Settings(BaseModel):
     @property
     def sample_video_path(self) -> Path:
         return self.resolve_path(self.sample_video_dir)
+
+    @property
+    def hls_path(self) -> Path:
+        return self.resolve_path(self.hls_dir)
 
     @property
     def evidence_path(self) -> Path:
