@@ -21,8 +21,10 @@ from backend.app.services.risk_service import RiskAssessment
 
 # status workflow; RESOLVED / FALSE_ALARM can be re-opened
 ALLOWED_TRANSITIONS: dict[IncidentStatus, set[IncidentStatus]] = {
-    IncidentStatus.OPEN: {IncidentStatus.ACKNOWLEDGED, IncidentStatus.IN_PROGRESS, IncidentStatus.RESOLVED,
-                          IncidentStatus.FALSE_ALARM},
+    IncidentStatus.OPEN: {IncidentStatus.UNDER_REVIEW, IncidentStatus.ACKNOWLEDGED, IncidentStatus.IN_PROGRESS,
+                          IncidentStatus.RESOLVED, IncidentStatus.FALSE_ALARM},
+    IncidentStatus.UNDER_REVIEW: {IncidentStatus.ACKNOWLEDGED, IncidentStatus.IN_PROGRESS, IncidentStatus.RESOLVED,
+                                  IncidentStatus.FALSE_ALARM},
     IncidentStatus.ACKNOWLEDGED: {IncidentStatus.IN_PROGRESS, IncidentStatus.RESOLVED, IncidentStatus.FALSE_ALARM},
     IncidentStatus.IN_PROGRESS: {IncidentStatus.RESOLVED, IncidentStatus.FALSE_ALARM},
     IncidentStatus.RESOLVED: {IncidentStatus.OPEN},

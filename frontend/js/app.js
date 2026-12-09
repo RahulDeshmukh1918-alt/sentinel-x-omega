@@ -2,6 +2,7 @@
 import { api, session, setUnauthorizedHandler } from "./api.js";
 import { $, $$, errorToast, html, mount, raw } from "./dashboard.js";
 import { icon } from "./ui.js";
+import { activityList } from "./activity.js";
 import { link, onEvents, startRealtime, stopRealtime } from "./realtime.js";
 
 // Sidebar: MONITOR / MANAGE / SYSTEM groups. `nav` is the sidebar label, `title` the page heading.
@@ -60,7 +61,7 @@ function renderShell() {
   mount($("#app"), html`<div class="shell">
     <header class="topnav">
       <a class="brand-mark" href="#/overview" aria-label="SENTINEL-X OMEGA home"><span class="sigil">${icon("shield", 22)}</span>
-        <span class="brand-name">SENTINEL-X OMEGA<small>AI multi-hazard command</small></span></a>
+        <span class="brand-name">SENTINEL-X OMEGA<small>Smart City AI Surveillance Control Room</small></span></a>
       <span id="status-pills" class="btn-row"></span><div class="spacer"></div>
       <a class="pill idle" id="alerts-pill" href="#/alerts" title="Unacknowledged alerts">0 active alerts</a>
       <span class="pill demo" id="demo-pill" title="Illustrative demo data and demo detectors; nothing is sent to emergency services">DEMO MODE</span>
@@ -68,7 +69,8 @@ function renderShell() {
       <div class="clockbox" aria-label="Current date and time"><b id="clock">--:--:--</b><small id="datebox"></small></div>
       <form class="searchbox" role="search" id="search-form">${icon("search", 18)}<label class="sr-only" for="global-search">Search incidents and cameras</label>
         <input id="global-search" type="search" placeholder="Search incidents, cameras…" autocomplete="off"><kbd aria-hidden="true">Ctrl K</kbd></form>
-      <a class="icon-btn" href="#/alerts" id="bell" aria-label="Notifications: open alerts">${icon("alerts", 20)}<span class="badge-n hidden" id="bell-n">0</span></a>
+      <span class="notif-wrap"><button type="button" class="icon-btn" id="bell" aria-label="Notification centre" aria-haspopup="true" aria-expanded="false">${icon("alerts", 20)}<span class="badge-n hidden" id="bell-n">0</span></button>
+        <div class="notif" id="notif" role="dialog" aria-label="Notification centre" hidden></div></span>
       <div class="profile"><span class="avatar" aria-hidden="true">${initials(user && user.name)}</span><span class="who"><span class="nm">${user ? user.name : ""}</span><span class="role">Role: ${user ? user.role : ""}</span></span>
         <button type="button" class="icon-btn" id="logout" aria-label="Sign out" title="Sign out">${icon("logout", 18)}</button></div>
     </header>
@@ -82,6 +84,7 @@ function renderShell() {
     </div></div>`);
   $("#logout").addEventListener("click", () => { session.clear(); renderLogin("Signed out."); });
   bindSearch();
+  bindNotifications();
   startRealtime();
   renderLink();
   state.offLink = () => window.removeEventListener("sxlink", renderLink);
@@ -92,6 +95,25 @@ function renderShell() {
   state.timer = setInterval(tickClock, 1000);
   state.summaryTimer = setInterval(refreshSummary, 5000);
   route();
+}
+
+/** Notification centre: the latest real events (detections, critical alerts, acknowledgements, camera changes). */
+function bindNotifications() {
+  const bell = $("#bell"), box = $("#notif");
+  const close = () => { box.hidden = true; bell.setAttribute("aria-expanded", "false"); };
+  async function open() {
+    box.hidden = false; bell.setAttribute("aria-expanded", "true");
+    box.innerHTML = '<div class="loading">Loading…</div>';
+    try {
+      const items = await api.activity(10);
+      mount(box, html`<div class="notif-head"><b>Notifications</b><a href="#/alerts">Alert history →</a></div>${activityList(items, "Nothing has happened yet.")}
+        <div class="notif-foot muted small">Recommendation only. Nothing is sent to emergency services.</div>`);
+    } catch { box.innerHTML = '<div class="empty">Could not load notifications.</div>'; }
+  }
+  bell.addEventListener("click", (e) => { e.stopPropagation(); box.hidden ? open() : close(); });
+  box.addEventListener("click", (e) => { if (e.target.closest("a")) close(); });
+  document.addEventListener("click", (e) => { if (!box.hidden && !e.target.closest(".notif-wrap")) close(); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !box.hidden) { close(); bell.focus(); } });
 }
 
 const initials = (name) => String(name || "?").split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join("") || "?";
@@ -164,7 +186,15 @@ function renderStatus(health, summary) {
   const pills = $("#status-pills");
   if (!pills) return;
   const demoPill = $("#demo-pill");
-  if (demoPill) demoPill.hidden = !!summary && summary.model.model_status === "READY";
+  if (demoPill) {
+    const real = !!summary && summary.model.model_status === "READY";
+    demoPill.hidden = false;
+    demoPill.textContent = real ? "REAL MODE" : "DEMO MODE";
+    demoPill.classList.toggle("demo", !real);
+    demoPill.classList.toggle("ok", real);
+    demoPill.title = real ? "A trained model is loaded. Recommendation only; nothing is sent to emergency services"
+      : "Illustrative data and demo detectors; nothing is sent to emergency services";
+  }
   const sys = !health ? html`<span class="pill bad" title="The API did not answer; any figures shown are demo data">System unreachable</span>`
     : health.status === "ok" ? html`<span class="pill ok" title="API and database reachable">System online</span>`
       : html`<span class="pill warn" title="Database: ${health.database}">System degraded</span>`;

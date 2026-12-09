@@ -5,6 +5,8 @@ PostgreSQL URL (``postgresql+psycopg://user:pw@host/db``) for deployment.
 """
 from __future__ import annotations
 
+import logging
+import shutil
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -15,6 +17,7 @@ from sqlalchemy.pool import StaticPool
 
 from backend.app.core.config import PROJECT_ROOT, get_settings
 
+logger = logging.getLogger(__name__)
 _engine: Engine | None = None
 _session_factory: sessionmaker[Session] | None = None
 
@@ -94,6 +97,7 @@ def init_db() -> None:
 
     models.Base.metadata.create_all(bind=get_engine())
     _add_missing_columns()
+    _allow_under_review_status()
 
 
 # Columns added after the first release. create_all() never alters an existing table, so databases created by an
@@ -125,6 +129,38 @@ def _add_missing_columns() -> None:
                     conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}"))
             if table == "cameras":
                 conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_cameras_code ON cameras (code)"))
+
+
+def _allow_under_review_status() -> None:
+    """SQLite databases created before the UNDER_REVIEW status carry a CHECK that rejects it. Relaxing a CHECK does not
+    change the stored rows, so the table text is edited in place (SQLite's documented ``writable_schema`` route) after a
+    one-off file backup. Idempotent; other databases are created with the new constraint or need a manual ALTER."""
+    engine = get_engine()
+    if engine.dialect.name != "sqlite":
+        return
+    raw = engine.raw_connection()
+    try:
+        cur = raw.cursor()
+        row = cur.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='incidents'").fetchone()
+        if row is None or "UNDER_REVIEW" in row[0] or "'FALSE_ALARM')" not in row[0]:
+            return
+        db_file = engine.url.database
+        if db_file and db_file != ":memory:" and Path(db_file).is_file():
+            backup = Path(db_file).with_name(Path(db_file).name + ".pre-under-review.bak")
+            if not backup.exists():
+                shutil.copy2(db_file, backup)
+        version = cur.execute("PRAGMA schema_version").fetchone()[0]
+        cur.execute("PRAGMA writable_schema=ON")
+        cur.execute("UPDATE sqlite_master SET sql = replace(sql, \"'IN_PROGRESS', 'RESOLVED', 'FALSE_ALARM')\", "
+                    "\"'IN_PROGRESS', 'RESOLVED', 'FALSE_ALARM', 'UNDER_REVIEW')\") "
+                    "WHERE type='table' AND name='incidents'")
+        cur.execute(f"PRAGMA schema_version={int(version) + 1}")
+        cur.execute("PRAGMA writable_schema=OFF")
+        raw.commit()
+        if cur.execute("PRAGMA integrity_check").fetchone()[0] != "ok":  # pragma: no cover - defensive
+            logger.error("integrity check failed after relaxing the incident status constraint")
+    finally:
+        raw.close()
 
 
 def check_database() -> bool:

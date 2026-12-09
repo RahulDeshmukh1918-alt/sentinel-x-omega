@@ -213,3 +213,26 @@ def test_websocket_pushes_incident_and_alert_events(client, auth_headers, create
         assert "alert.created" in seen
         client.patch(f"{API}/incidents/{inc['id']}", headers=auth_headers["OPERATOR"], json={"status": "RESOLVED"})
         assert ws.receive_json()["type"] == "incident.updated"
+
+
+def test_under_review_status_activity_feed_and_safety_score(client, auth_headers):
+    op, viewer = auth_headers["OPERATOR"], auth_headers["VIEWER"]
+    base = client.get(f"{API}/dashboard/summary", headers=viewer).json()
+    assert base["city_safety_score"] == 100.0 - base["safety_factors"]["offline_cameras"]
+    inc = client.post(f"{API}/incidents", headers=op, json={"incident_type": "FIRE", "severity": "CRITICAL",
+                                                           "description": "smoke and flames"}).json()
+    assert client.patch(f"{API}/incidents/{inc['id']}", headers=op, json={"status": "UNDER_REVIEW"}).json()["status"] == "UNDER_REVIEW"
+    summary = client.get(f"{API}/dashboard/summary", headers=viewer).json()
+    assert summary["active_incidents"] == base["active_incidents"] + 1           # under review still counts as active
+    assert summary["safety_factors"]["active_critical"] == 25.0
+    assert summary["city_safety_score"] == max(0.0, 100.0 - sum(summary["safety_factors"].values()))
+    assert sum(summary["stream_counts"].values()) == summary["total_cameras"]
+    for status in ("ACKNOWLEDGED", "RESOLVED"):
+        assert client.patch(f"{API}/incidents/{inc['id']}", headers=op, json={"status": status}).status_code == 200
+    feed = client.get(f"{API}/activity?limit=20", headers=viewer).json()
+    kinds = [e["kind"] for e in feed if e["entity_id"] == inc["id"]]
+    assert "resolved" in kinds and "acknowledged" in kinds and "review" in kinds and "reported" in kinds
+    assert feed[0]["timestamp"] >= feed[-1]["timestamp"]                          # newest first
+    assert client.get(f"{API}/activity").status_code == 401
+    analytics = client.get(f"{API}/analytics?days=7", headers=viewer).json()
+    assert isinstance(analytics["cameras"]["activity_timeline"], list)

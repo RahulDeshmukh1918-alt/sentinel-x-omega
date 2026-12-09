@@ -115,6 +115,7 @@ export const api = {
   alerts: (query) => request("GET", "/alerts", { query }),
   acknowledge: (id) => request("PATCH", `/alerts/${id}/acknowledge`),
   resolveAlert: (id) => request("PATCH", `/alerts/${id}/resolve`),
+  activity: (limit = 30) => request("GET", "/activity", { query: { limit } }),
   analytics: (query) => request("GET", "/analytics", { query }),
   streamState: (id) => request("GET", `/cameras/${id}/stream`),
   startStream: (id) => request("POST", `/cameras/${id}/stream`),

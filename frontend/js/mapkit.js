@@ -115,6 +115,13 @@ export const camState = (c) => {
       : c.status === "OFFLINE" || c.status === "ERROR" ? ["offline", label(c.status)] : ["unknown", "Not started"];
   }
 };
+/** Marker colour class for a camera: green online and normal, red active incident, yellow warning, grey offline. */
+export function camMarker(c, state = camState(c)[0]) {
+  if (state === "offline") return "offline";
+  if (c.active_incidents > 0) return "alert";
+  if (c.stream_status === "PROCESSING" || c.reconnecting) return "warn";
+  return "online";
+}
 export const isResolved = (i) => !ACTIVE.includes(i.status);
 /** Where the incident came from, so seeded/demo results are never mistaken for model detections. */
 export const provenance = (i) => i.source === "MANUAL" ? "Manual report" : i.is_demo ? "Demo detector (synthetic clip)" : "Model detection";
@@ -130,7 +137,7 @@ export function incidentTip(i) {
 export function legendHtml() {
   return `<div class="map-legend-row">${HAZARD_ORDER.map((h) => `<span>${hazardIcon(h, 13)} ${escapeHtml(label(h))}</span>`).join("")}</div>
     <div class="map-legend-row"><span><i class="lg sev-CRITICAL"></i>Critical</span><span><i class="lg sev-HIGH"></i>High</span><span><i class="lg sev-MEDIUM"></i>Medium</span><span><i class="lg sev-LOW"></i>Low</span>
-    <span><i class="lg resolved"></i>Resolved (faded)</span><span><i class="lg cam-online"></i>Camera online</span><span><i class="lg cam-offline"></i>Offline</span><span><i class="lg cam-unknown"></i>Not started</span></div>
+    <span><i class="lg resolved"></i>Resolved (faded)</span><span><i class="lg cam-online"></i>Camera online, normal</span><span><i class="lg cam-alert"></i>Active incident</span><span><i class="lg cam-warn"></i>Warning (connecting)</span><span><i class="lg cam-offline"></i>Offline</span></div>
     <div class="map-legend-row"><span><i class="lg heat"></i>Heatmap · incident density × severity</span><span><i class="lg cov"></i>Coverage · illustrative ${COVERAGE_M} m</span>
       <span><b class="lg-more">+N</b>More incidents here (click to list)</span><span class="muted small">Toggle layers in the map's layer menu.</span></div>
     <div class="map-legend-row muted small">Cameras are <b>illustrative demo placements</b> (stored coordinates), not real CCTV installations.</div>`;
@@ -182,7 +189,8 @@ export class LiveMap {
       cams.forEach((c, k) => {
         const a = Math.PI / 2 + (Math.PI * (k + 1)) / (cams.length + 1);
         const dx = Math.cos(a) * SPREAD, dy = Math.sin(a) * SPREAD;
-        const [cls, text] = camState(c);
+        const [state, text0] = camState(c);
+        const cls = camMarker(c, state), text = c.active_incidents > 0 && state !== "offline" ? `${text0} · active incident` : text0;
         const hl = highlightCam === c.id;
         L.circle(this.camLatLng(c, locations) || at, { radius: COVERAGE_M, className: `cov-ring cov-${cls}${hl ? " sel" : ""}`, interactive: false }).addTo(this.covLayer);
         const m = L.marker(at, {
@@ -271,6 +279,14 @@ export class LiveMap {
     if (!this.map || !this.last) return;
     const pts = this.last.cameras.map((c) => this.camLatLng(c, this.last.locations)).filter(Boolean);
     if (pts.length) this.map.fitBounds(window.L.latLngBounds(pts), { padding: [60, 60], maxZoom: 15, animate: false });
+  }
+  /** Zoom so every incident that has stored coordinates is visible; returns false when none has. */
+  fitIncidents() {
+    if (!this.map || !this.last) return false;
+    const pts = this.last.incidents.map((i) => { const l = this.last.locations.find((x) => x.id === i.location_id); return l && l.latitude !== null && l.latitude !== undefined ? [l.latitude, l.longitude] : null; }).filter(Boolean);
+    if (!pts.length) return false;
+    this.map.fitBounds(window.L.latLngBounds(pts), { padding: [60, 60], maxZoom: 15, animate: false });
+    return true;
   }
   resetView() { if (this.map) this.map.setView(PUNE.center, PUNE.zoom, { animate: false }); }
   /** Focus whatever is selected: an incident, else a camera. Does nothing (returns false) when nothing is selected. */

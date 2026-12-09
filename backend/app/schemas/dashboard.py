@@ -36,5 +36,10 @@ class DashboardSummary(BaseModel):
     average_response_seconds: float | None = None
     overall_risk_score: float | None = None
     offline_cameras: int = 0
+    # camera counts by derived stream status (LIVE / DEMO / PROCESSING / OFFLINE / ERROR), same rules as the camera grid
+    stream_counts: dict[str, int] = {}
+    # City safety score 0-100 (see SAFETY_* in api/v1/dashboard.py): a transparent heuristic index, NOT a validated prediction
+    city_safety_score: float = 100.0
+    safety_factors: dict[str, float] = {}
     model: dict[str, Any]
     active_jobs: int

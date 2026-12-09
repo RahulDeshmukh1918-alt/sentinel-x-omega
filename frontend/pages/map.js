@@ -71,7 +71,7 @@ export async function render(root, { param }) {
         ${hazardFilterControl()}</div>
       <div class="mapfilters" role="group" aria-label="Map filters">
         <label>Severity<select id="mf-severity"><option value="">All severities</option>${["CRITICAL", "HIGH", "MEDIUM", "LOW"].map((x) => html`<option value="${x}">${label(x)}</option>`)}</select></label>
-        <label>Status<select id="mf-status"><option value="ACTIVE">Active</option><option value="ALL">All (incl. resolved)</option><option value="OPEN">Needs review</option><option value="ACKNOWLEDGED">Acknowledged</option><option value="IN_PROGRESS">In progress</option><option value="RESOLVED">Resolved</option><option value="FALSE_ALARM">Dismissed</option></select></label>
+        <label>Status<select id="mf-status"><option value="ACTIVE">Active</option><option value="ALL">All (incl. resolved)</option><option value="OPEN">Detected</option><option value="UNDER_REVIEW">Under review</option><option value="ACKNOWLEDGED">Acknowledged</option><option value="IN_PROGRESS">Responding</option><option value="RESOLVED">Resolved</option><option value="FALSE_ALARM">Dismissed</option></select></label>
         <label>Camera<select id="mf-camera"><option value="">All cameras</option></select></label>
         <span class="muted small" id="mf-note"></span>
       </div>
@@ -345,7 +345,7 @@ export async function render(root, { param }) {
           <dt>Suggested</dt><dd>${i.recommended_department ? html`<b>${i.recommended_department}</b><div class="small muted">${i.recommended_action || ""}</div>` : "—"}</dd>
         </dl>
         <div class="btn-row pl-acts">
-          ${canOperate && i.status === "OPEN" ? html`<button class="btn primary sm" data-ack="${i.id}">Acknowledge</button>` : ""}
+          ${canOperate && ["OPEN", "UNDER_REVIEW"].includes(i.status) ? html`<button class="btn primary sm" data-ack="${i.id}">Acknowledge</button>` : ""}
           ${canOperate && ACTIVE.includes(i.status) ? html`<button class="btn sm" data-resolve="${i.id}">Mark resolved</button>` : ""}
           <a class="btn sm" href="#/incident/${i.id}" data-open-inc="${i.id}">Open incident</a>${camLink}</div>
         <p class="muted small pl-note">Recommendations only — nothing is dispatched.</p>`);

@@ -128,7 +128,7 @@ export async function render(root, { refreshSummary }) {
     setHtml("queue", JSON.stringify([st.selected, queue.map((i) => [i.id, i.severity, i.status])]), queue.length
       ? html`${queue.map((i) => html`<button class="q-item ${i.id === st.selected ? "selected" : ""}" data-sel="${i.id}">
           ${severityBadge(i.severity)}<span class="t">${label(i.incident_type)} · ${place(i)}</span>
-          ${i.status !== "OPEN" ? html`<span class="badge outline" style="min-width:0;margin-left:auto">${i.status === "ACKNOWLEDGED" ? "ack" : "in progress"}</span>` : ""}</button>`)}`
+          ${i.status !== "OPEN" ? html`<span class="badge outline" style="min-width:0;margin-left:auto">${i.status === "ACKNOWLEDGED" ? "ack" : i.status === "UNDER_REVIEW" ? "review" : "responding"}</span>` : ""}</button>`)}`
       : html`<div class="card"><div class="empty">${hidden ? `No active ${label(hz).toLowerCase()} incidents (${hidden} of other hazards hidden by the filter).`
         : `No active incidents.${canOperate ? " Start monitoring a camera to run the detection pipeline." : ""}`}</div></div>`);
     return queue;

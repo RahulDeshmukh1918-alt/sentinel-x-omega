@@ -1,14 +1,15 @@
 import { api, session } from "../js/api.js";
 import {
-  $, $$, ACTIVE, HAZARDS, SEVERITIES, SEV_COLOR, camCode, columnChart, confirmDialog, demoBadge, donut, errorToast, escapeHtml, fmtPct,
+  $, $$, ACTIVE, HAZARDS, SEVERITIES, SEV_COLOR, SEV_RANK, camCode, columnChart, confirmDialog, demoBadge, donut, errorToast, escapeHtml, fmtPct,
   fmtTime, hazardIcon, hbars, html, incId, label, mount, options, raw, relTime, severityBadge, sourceName, statusBadge, toast, riskMeter,
 } from "../js/dashboard.js";
 import { DEMO_CAMERAS, DEMO_HAZARD_MIX, DEMO_INCIDENTS, DEMO_LABEL, DEMO_LOCATIONS } from "../js/demo-data.js";
 import { onEvents } from "../js/realtime.js";
 import { GoogleLiveMap } from "../js/gmap.js";
-import { LiveMap, camState, isResolved, legendHtml, provenance, reportIncidentDialog } from "../js/mapkit.js";
+import { LiveMap, camMarker, camState, isResolved, legendHtml, provenance, reportIncidentDialog } from "../js/mapkit.js";
 import { bySeverity, icon, statusPill, statusText } from "../js/ui.js";
 import { EXTRA_HTML, mountExtras } from "./overview-extra.js";
+import { activityList } from "../js/activity.js";
 
 export function incidentRows(items, { compact = false } = {}) {
   if (!items.length) return html`<tr><td colspan="${compact ? 7 : 8}" class="empty">No incidents match.</td></tr>`;
@@ -48,26 +49,27 @@ export async function render(root, ctx = {}) {
   const canOperate = session.hasRole("OPERATOR");
   const st = {
     forceDemo: localStorage.getItem(DEMO_KEY) === "1", d: null, selected: null, hlCam: null, hlTimer: null, query: "",
-    f: { hazard: "", severity: "", status: "ACTIVE", camera: "" }, seen: null, ev: new Map(), snap: new Map(), sigs: {}, busy: false,
+    f: { hazard: "", severity: "", status: "ACTIVE", camera: "", camstate: "" }, show: { cams: true, incs: true }, seen: null, ev: new Map(), snap: new Map(), sigs: {}, busy: false,
     live: null, tilesOk: true, timer: null, selCam: null, trackCam: null, camSig: null, camMode: new Map(), detUrl: new Map(),
   };
 
   // ---------------------------------------------------------------- data
   async function loadLive() {
     const midnight = new Date(); midnight.setHours(0, 0, 0, 0);
-    const [summary, inc, cams, locs, open, critical, today, det, demo, health] = await Promise.all([
+    const [summary, inc, cams, locs, open, critical, today, det, demo, health, activity] = await Promise.all([
       api.summary(14), api.incidents({ page_size: 100 }), api.cameras(), api.locations(),
       api.alerts({ page_size: 8 }), api.alerts({ severity: "CRITICAL", lifecycle: "ACTIVE", page_size: 1 }),
       api.incidents({ date_from: midnight.toISOString(), page_size: 1 }),
       api.detectionStatus().catch(() => null), api.demoStatus().catch(() => null), api.health().catch(() => null),
+      api.activity(25).catch(() => null),
     ]);
     return { source: "live", summary, incidents: inc.items, totalIncidents: inc.total, cams, locs, alerts: open.items, alertsTotal: summary.unacknowledged_alerts,
-      criticalAlerts: critical.total, ackAvg: summary.average_response_seconds === null ? null : summary.average_response_seconds * 1000, today: today.total, det, demo, health };
+      criticalAlerts: critical.total, ackAvg: summary.average_response_seconds === null ? null : summary.average_response_seconds * 1000, today: today.total, det, demo, health, activity };
   }
   function loadDemo(reason) {
     const incidents = DEMO_INCIDENTS.map((i) => ({ ...i, is_demo: true, source: "DEMO_HEURISTIC", ...(st.local && st.local[i.id] || {}), peak_confidence: 0.91, description: "Illustrative demo incident, not a detection." }));
     return { source: "demo", reason, summary: null, incidents, totalIncidents: incidents.length, cams: DEMO_CAMERAS, locs: DEMO_LOCATIONS, alerts: [], alertsTotal: 0, criticalAlerts: incidents.filter((i) => ACTIVE.includes(i.status) && i.severity === "CRITICAL").length,
-      ackAvg: 102000, today: incidents.length, det: null, demo: null, health: null };
+      ackAvg: 102000, today: incidents.length, det: null, demo: null, health: null, activity: null };
   }
   async function load() {
     if (st.forceDemo) { st.d = loadDemo("chosen"); return; }
@@ -88,6 +90,8 @@ export async function render(root, ctx = {}) {
       && (status === "ALL" || (status === "ACTIVE" ? ACTIVE.includes(i.status) : i.status === status))
       && (!camera || String(i.camera_id) === camera) && (!q || text(i).includes(q)));
   }
+  const camTone = (c) => camMarker(c, camState(c)[0]);
+  function mapCameras() { const f = st.f.camstate; return f ? st.d.cams.filter((c) => camTone(c) === f) : st.d.cams; }
   const codeOf = (c) => camCode(st.d.source === "demo" ? Math.abs(c.id) : c.id);
 
   // ---------------------------------------------------------------- skeleton
@@ -95,9 +99,9 @@ export async function render(root, ctx = {}) {
     <div class="dateline"><span class="demo-tag" id="demo-tag">${DEMO_LABEL}</span><span class="when" id="when"></span><span class="spacer"></span><span id="srcnote"></span>
       <button type="button" class="abtn" id="toggle-demo" aria-pressed="false"></button></div>
     <div id="notice"></div>
-    <nav class="ov-nav" aria-label="Jump to a section">${[["kpis", "Summary"], ["dmap", "Live map"], ["cams", "Cameras"], ["x-video", "Live video"], ["recent", "Incidents"], ["x-alerts", "Alert history"], ["x-analytics", "Analytics"]].map(([id, t]) => html`<button type="button" class="chip" data-jump="${id}">${t}</button>`)}</nav>
+    <nav class="ov-nav" aria-label="Jump to a section">${[["kpis", "Summary"], ["dmap", "Live map"], ["cams", "Cameras"], ["timeline", "Activity"], ["x-video", "Live video"], ["recent", "Incidents"], ["x-alerts", "Alert history"], ["x-analytics", "Analytics"]].map(([id, t]) => html`<button type="button" class="chip" data-jump="${id}">${t}</button>`)}</nav>
     <section class="glass panel demobar" id="demobar" aria-label="Demo controls"></section>
-    <section class="kpis6" id="kpis" aria-label="Key figures"></section>
+    <section class="kpis7" id="kpis" aria-label="Key figures"></section>
     <div class="row-main">
       <section class="glass panel mapcard" aria-label="Live incident map">
         <header class="panel-head"><div><h2>Live incident map</h2><div class="panel-sub" id="map-sub">Loading…</div></div><div class="spacer"></div>
@@ -105,26 +109,43 @@ export async function render(root, ctx = {}) {
         <div class="mapfilters" role="group" aria-label="Map filters">
           <label>Hazard<select id="f-hazard"><option value="">All hazards</option>${HAZARDS.map((h) => html`<option value="${h}">${label(h)}</option>`)}</select></label>
           <label>Severity<select id="f-severity"><option value="">All severities</option>${SEVERITIES.slice().reverse().map((x) => html`<option value="${x}">${label(x)}</option>`)}</select></label>
-          <label>Status<select id="f-status"><option value="ACTIVE">Active</option><option value="ALL">All (incl. resolved)</option><option value="OPEN">Needs review</option><option value="ACKNOWLEDGED">Acknowledged</option><option value="IN_PROGRESS">In progress</option><option value="RESOLVED">Resolved</option><option value="FALSE_ALARM">Dismissed</option></select></label>
+          <label>Status<select id="f-status"><option value="ACTIVE">Active</option><option value="ALL">All (incl. resolved)</option><option value="OPEN">Detected</option><option value="UNDER_REVIEW">Under review</option><option value="ACKNOWLEDGED">Acknowledged</option><option value="IN_PROGRESS">Responding</option><option value="RESOLVED">Resolved</option><option value="FALSE_ALARM">Dismissed</option></select></label>
           <label>Camera<select id="f-camera"><option value="">All cameras</option></select></label>
+          <label>Camera status<select id="f-camstate"><option value="">All statuses</option><option value="online">Online, normal</option><option value="alert">Active incident</option><option value="warn">Warning</option><option value="offline">Offline</option></select></label>
+        </div>
+        <div class="maptools2" role="group" aria-label="Map tools">
+          <label class="check"><input type="checkbox" id="t-cams" checked> Cameras</label>
+          <label class="check"><input type="checkbox" id="t-incs" checked> Incidents</label>
+          <span class="tool-sep" aria-hidden="true"></span>
+          <button type="button" class="abtn sm" data-tool="fitcams">Fit all cameras</button>
+          <button type="button" class="abtn sm" data-tool="fitincs">Fit all incidents</button>
+          <button type="button" class="abtn sm" data-tool="active">Centre on active incident</button>
+          <button type="button" class="abtn sm" data-tool="full" id="t-full" aria-pressed="false">Fullscreen</button>
         </div>
         <div class="mapbox"><div id="dmap" class="dmap-host" role="application" aria-label="Incident map"></div><div class="map-note" id="map-note" hidden></div></div>
         <div class="map-legend2" id="legend"></div>
-        <div id="selmedia"></div><div id="seldetail" aria-live="polite"></div>
       </section>
-      <section class="glass panel" id="current" aria-label="Current active incident"></section>
+      <div class="side-stack">
+        <section class="glass panel" id="sel-panel" aria-label="Selected camera or incident"><header class="panel-head"><div><h2>Selected</h2><div class="panel-sub">camera or incident</div></div></header>
+          <div id="selmedia"></div><div id="seldetail" aria-live="polite"></div></section>
+        <section class="glass panel" id="crit" aria-label="Critical incidents"></section>
+        <section class="glass panel" id="alerts" aria-label="Active alerts"></section>
+      </div>
     </div>
     <section class="glass panel" id="cams" aria-label="Live camera monitoring">
       <header class="panel-head"><div><h2>Live camera monitoring</h2><div class="panel-sub" id="cams-sub"></div></div><div class="spacer"></div>
         <a class="link-btn" href="#/monitoring">Detection console →</a></header>
       <ul class="camgrid2" id="camgrid"></ul><div id="cams-empty"></div>
     </section>
+    <div class="row-cur">
+      <section class="glass panel timeline-card" id="timeline" aria-label="Live activity timeline"></section>
+      <section class="glass panel" id="current" aria-label="Current active incident"></section>
+    </div>
     <div class="row-mon">
       <section class="glass panel" id="recent" aria-label="Recent incidents"></section>
       <section class="glass panel" id="health" aria-label="System health"></section>
     </div>
     <div class="row-an">
-      <section class="glass panel" id="alerts" aria-label="Alerts and notifications"></section>
       <section class="glass panel" id="an-hazard"></section>
       <section class="glass panel" id="an-sev"></section>
     </div>
@@ -178,7 +199,7 @@ export async function render(root, ctx = {}) {
   $("#legend", root).innerHTML = legendHtml();
   function drawMap() {
     if (!mapReady || !st.d) return;
-    lm.update({ incidents: mapIncidents(), cameras: st.d.cams, locations: st.d.locs, selectedId: st.selected, highlightCam: st.hlCam || st.selCam, showResolved: true, trackCam: st.trackCam });
+    lm.update({ incidents: st.show.incs ? mapIncidents() : [], cameras: st.show.cams ? mapCameras() : [], locations: st.d.locs, selectedId: st.selected, highlightCam: st.hlCam || st.selCam, showResolved: true, trackCam: st.trackCam });
   }
 
   // ---------------------------------------------------------------- panels
@@ -200,15 +221,23 @@ export async function render(root, ctx = {}) {
     const risky = act.filter((i) => i.risk_score !== null && i.risk_score !== undefined);
     const risk = live ? sm.overall_risk_score : (risky.length ? risky.reduce((a, i) => a + i.risk_score, 0) / risky.length : null);
     const resolved = live ? sm.resolved_incidents : d.incidents.filter((i) => i.status === "RESOLVED").length;
+    const sc = live && sm.stream_counts ? sm.stream_counts : { LIVE: by("LIVE"), DEMO: by("DEMO"), PROCESSING: by("PROCESSING"), OFFLINE: by("OFFLINE"), ERROR: by("ERROR") };
+    const online = sc.LIVE + sc.DEMO, offline = sc.OFFLINE + sc.ERROR;
+    const PEN = { CRITICAL: 25, HIGH: 15, MEDIUM: 8, LOW: 3 };
+    const factors = live && sm.safety_factors ? sm.safety_factors
+      : { ...Object.fromEntries(Object.entries(PEN).map(([k, p]) => [`active_${k.toLowerCase()}`, act.filter((i) => i.severity === k).length * p])), offline_cameras: Math.min(20, 4 * offline) };
+    const safety = live && sm.city_safety_score !== undefined ? sm.city_safety_score : Math.max(0, Math.min(100, 100 - Object.values(factors).reduce((x, y) => x + y, 0)));
+    const why = Object.entries(factors).filter(([, v]) => v > 0).map(([k, v]) => `${k.replace(/_/g, " ")} −${v}`).join(", ") || "no deductions";
     const kp = [
-      ["cameras", "Total cameras", live ? sm.total_cameras : d.cams.length, live ? `${by("LIVE")} live · ${by("DEMO")} demo · ${by("OFFLINE") + by("ERROR")} offline` : "simulated cameras", "info"],
+      ["cameras", "Total cameras", live ? sm.total_cameras : d.cams.length, live ? `${sc.LIVE} live · ${sc.DEMO} demo · ${sc.PROCESSING} connecting` : "simulated cameras", "info"],
+      ["check", "Online cameras", online, `${sc.LIVE} live · ${sc.DEMO} demo clip${sc.DEMO === 1 ? "" : "s"}`, "ok"],
+      ["cameras", "Offline cameras", offline, offline ? `${sc.ERROR} with errors` : "all reachable", offline ? "warn" : "info"],
       ["incidents", "Active incidents", live ? sm.active_incidents : act.length, `${act.filter((i) => i.is_demo).length} from the demo detector`, "warn"],
       ["alerts", "Critical alerts", d.criticalAlerts, d.criticalAlerts ? "unacknowledged, need review" : "none waiting", d.criticalAlerts ? "critical" : "info"],
       ["check", "Resolved incidents", resolved, live ? `${sm.by_status.FALSE_ALARM} dismissed as false alarms` : "illustrative", "ok"],
-      ["clock", "Avg response time", d.ackAvg === null ? "—" : fmtDur(d.ackAvg), live ? "alert to acknowledgement" : "illustrative", "info"],
-      ["gauge", "Overall risk score", risk === null || risk === undefined ? "—" : Math.round(risk), risk === null || risk === undefined ? "no scored active incidents" : "mean of active incidents (0-100)", risk >= 75 ? "critical" : risk >= 50 ? "warn" : "info"],
+      ["gauge", "City safety score", Math.round(safety), html`heuristic index, not a prediction`, safety >= 80 ? "ok" : safety >= 50 ? "warn" : "critical", `100 minus penalties: ${why}`],
     ];
-    slot("kpis", kp, () => html`${kp.map(([ic, name, val, sub, tone]) => html`<article class="glass kpi tone-${tone}"><div class="tile">${icon(ic, 20)}</div>
+    slot("kpis", kp.map((k) => k.map(String)), () => html`${kp.map(([ic, name, val, sub, tone, tip]) => html`<article class="glass kpi tone-${tone}" title="${tip || ""}"><div class="tile">${icon(ic, 20)}</div>
       <div class="kpi-body"><div class="kpi-label">${name}</div><div class="kpi-value">${val}</div><div class="kpi-sub">${sub}</div></div></article>`)}`);
   }
   function renderDemoBar() {
@@ -237,7 +266,7 @@ export async function render(root, ctx = {}) {
       <button type="button" class="abtn" data-locate="${i.id}">${icon("locations", 16)}View on Map</button>
       ${i.camera_id ? html`<button type="button" class="abtn" data-viewcam="${i.camera_id}">${icon("cameras", 16)}View Camera</button>` : ""}
       <a class="abtn" href="#/incident/${i.id}" ${st.d.source === "demo" ? raw('data-demo-detail="1"') : ""}>${icon("eye", 16)}View Details</a>
-      <button type="button" class="abtn go" data-act="ack" data-id="${i.id}" ${raw(dis)} ${raw(tip)} ${i.status !== "OPEN" ? "disabled" : ""}>${icon("check", 16)}Acknowledge</button>
+      <button type="button" class="abtn go" data-act="ack" data-id="${i.id}" ${raw(dis)} ${raw(tip)} ${!["OPEN", "UNDER_REVIEW"].includes(i.status) ? "disabled" : ""}>${icon("check", 16)}Acknowledge</button>
       <button type="button" class="abtn" data-act="resolve" data-id="${i.id}" ${raw(dis)} ${raw(tip)} ${isResolved(i) ? "disabled" : ""}>${icon("shield", 16)}Mark Resolved</button></div>`;
   }
   function renderCurrent() {
@@ -309,6 +338,7 @@ export async function render(root, ctx = {}) {
       <div class="camcap2"><b>${c.name}</b><span class="muted small">${c.location_name || ""}</span></div>
       <div class="camlabel muted small">${c.video_label || ""}</div>
       <div class="camdet small"><span class="detbadge badge"></span><span class="incbadge"></span></div>
+      <div class="cammeta small muted"></div>
       <div class="camact" role="group" aria-label="${c.name} controls">
         <button type="button" class="abtn sm" data-vid="toggle" aria-pressed="true">Pause</button>
         <button type="button" class="abtn sm" data-vid="det" aria-pressed="false" ${c.video_url ? "" : "disabled"} title="Show the latest frame the detector analysed, with boxes">Detections</button>
@@ -338,6 +368,9 @@ export async function render(root, ctx = {}) {
       const det = li.querySelector(".detbadge"), ds = c.detection_status || "IDLE"; det.textContent = DET_TXT[ds] || ds; det.className = `detbadge badge ${ds === "ANALYSING" ? "info" : ds === "FAILED" ? "bad" : "outline"}`;
       const n = c.active_incidents ?? (inc ? 1 : 0), ib = li.querySelector(".incbadge");
       ib.innerHTML = String(n ? html`<span class="badge ${inc && inc.severity === "CRITICAL" ? "bad" : "warn"}">${n} active incident${n > 1 ? "s" : ""}${inc ? " · " + label(inc.incident_type) : ""}</span>` : html`<span class="muted">no active incident</span>`);
+      const last = d.incidents.filter((i) => i.camera_id === c.id).sort((a, b) => new Date(b.last_detection_at) - new Date(a.last_detection_at))[0];
+      const at = c.latitude !== null && c.latitude !== undefined ? `${Number(c.latitude).toFixed(4)}, ${Number(c.longitude).toFixed(4)}` : "coordinates not stored";
+      li.querySelector(".cammeta").textContent = `${at} · ${last ? `last detection ${relTime(last.last_detection_at)} · ${label(last.incident_type)}${last.peak_confidence === null || last.peak_confidence === undefined ? "" : ` · confidence ${fmtPct(last.peak_confidence)}`}` : "no detections yet"}`;
       const run = li.querySelector("[data-camrun]"), running = !!c.monitoring_job_id;
       run.textContent = running ? "Stop camera" : "Start camera"; run.dataset.running = running ? "1" : "";
       run.dataset.job = c.monitoring_job_id || "";
@@ -379,6 +412,22 @@ export async function render(root, ctx = {}) {
             <td>${statusBadge(i.status)}</td><td title="${fmtTime(i.detection_timestamp)}">${relTime(i.detection_timestamp)}</td>
             <td class="nowrap"><button type="button" class="abtn sm" data-locate="${i.id}" aria-label="View ${incId(i.id)} on map">Locate</button></td></tr>`)}</tbody></table></div>`
           : html`<div class="cctv-note"><b>No incidents recorded</b>${q ? "Nothing matches the search." : "The backend has no incident records."}</div>`}`);
+  }
+  function renderCrit() {
+    const list = active().sort((a, b) => SEV_RANK[b.severity] - SEV_RANK[a.severity] || (b.risk_score || 0) - (a.risk_score || 0)).slice(0, 6);
+    const crit = list.filter((i) => i.severity === "CRITICAL" || i.severity === "HIGH");
+    const shown = crit.length ? crit : list;
+    slot("crit", [st.d.source, shown.map((i) => [i.id, i.status, i.severity, i.risk_score]), st.selected], () => html`${head("Critical incidents", crit.length ? `${crit.length} critical or high, most severe first` : "no critical or high incidents right now")}
+      ${shown.length ? html`<ul class="critlist">${shown.map((i) => html`<li><button type="button" class="${st.selected === i.id ? "sel" : ""}" data-crit="${i.id}">
+          <span class="tile hz-${i.severity}">${raw(hazardIcon(i.incident_type, 16))}</span>
+          <span class="cm"><b>${label(i.incident_type)}</b> <span class="muted small mono">${incId(i.id)}</span><br><span class="muted small">${i.location_name || "Unknown location"} · ${relTime(i.detection_timestamp)}</span></span>
+          <span class="ce">${severityBadge(i.severity)}${statusBadge(i.status)}<span class="mono small">${i.risk_score === null || i.risk_score === undefined ? "n/a" : Math.round(i.risk_score)}</span></span></button></li>`)}</ul>`
+        : html`<div class="cctv-note"><b>No active incidents.</b></div>`}`);
+  }
+  function renderTimeline() {
+    const d = st.d, items = d.activity || [];
+    slot("timeline", [d.source, items.map((e) => e.id)], () => html`${head("Live activity timeline", d.source === "live" ? "detections, critical alerts, acknowledgements, resolutions and camera status changes" : "Demo: no recorded activity", html`<a class="link-btn" href="#/logs">System logs →</a>`)}
+      ${d.source === "live" ? activityList(items, "No activity recorded yet. Start the demo or a camera and events will appear here.") : html`<div class="cctv-note"><b>Unavailable in demo mode</b>The timeline shows recorded events only.</div>`}`);
   }
   function renderAlerts() {
     const d = st.d;
@@ -422,7 +471,7 @@ export async function render(root, ctx = {}) {
   }
   function renderAll() {
     if (!st.d) return;
-    renderDateline(); renderDemoBar(); renderKpis(); renderCurrent(); renderSel(); renderCams(); renderRecent(); renderHealth(); renderAlerts(); renderAnalytics(); fillCameraFilter(); drawMap();
+    renderDateline(); renderDemoBar(); renderKpis(); renderCurrent(); renderSel(); renderCams(); renderRecent(); renderHealth(); renderAlerts(); renderCrit(); renderTimeline(); renderAnalytics(); fillCameraFilter(); drawMap();
     const n = mapIncidents().length, act = active().length;
     $("#map-sub", root).textContent = `${n} incident(s) shown (${act} active) · ${st.d.cams.length} camera(s) · ${st.d.locs.filter((l) => l.latitude !== null).length} location(s)${st.d.source === "demo" ? " · demo locations" : " · stored coordinates; seeded locations are illustrative demo locations"}`;
     if (st.d.source === "demo") {
@@ -515,6 +564,8 @@ export async function render(root, ctx = {}) {
     const vc = t.closest("[data-viewcam]"); if (vc) { selectCamera(Number(vc.dataset.viewcam), true); return; }
     const fc = t.closest("[data-focus]"); if (fc) return selectCamera(Number(fc.dataset.focus), true);
     const tr = t.closest("[data-track]"); if (tr) { const id = Number(tr.dataset.track); st.trackCam = st.trackCam === id ? null : id; st.sigs.sel = null; renderSel(); drawMap(); return; }
+    const tl = t.closest("[data-tool]"); if (tl) return onTool(tl.dataset.tool);
+    const ci = t.closest("[data-crit]"); if (ci) return select(Number(ci.dataset.crit), true);
     const jp = t.closest("[data-jump]"); if (jp) { const el = document.getElementById(jp.dataset.jump) || root.querySelector(`#${jp.dataset.jump}`); if (el) el.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); return; }
     const vb = t.closest("[data-vid]"); if (vb) return videoControl(vb);
     const cr = t.closest("[data-camrun]"); if (cr) return runCamera(cr);
@@ -536,7 +587,25 @@ export async function render(root, ctx = {}) {
     }
     if (t.closest("#toggle-demo")) { st.forceDemo = !st.forceDemo; localStorage.setItem(DEMO_KEY, st.forceDemo ? "1" : "0"); st.sigs = {}; st.seen = null; st.selected = null; await refresh(); }
   };
-  const onFilter = (e) => { const m = { "f-hazard": "hazard", "f-severity": "severity", "f-status": "status", "f-camera": "camera" }[e.target.id]; if (m) { st.f[m] = e.target.value; renderAll(); } };
+  const onTool = (t) => {
+    if (!lm.impl) return toast("The map is still loading.", "info");
+    if (t === "fitcams") { if (!st.show.cams) return toast("Turn the Cameras layer on first.", "info"); if (!mapCameras().some((c) => lm.impl.camLatLng(c, st.d.locs))) return toast("No camera with stored coordinates matches.", "info"); return lm.impl.fitCameras(); }
+    if (t === "fitincs") { if (!st.show.incs) return toast("Turn the Incidents layer on first.", "info"); return lm.impl.fitIncidents() || toast("No shown incident has stored coordinates.", "info"); }
+    if (t === "active") { const i = current(); if (!i) return toast("There is no active incident.", "info"); st.show.incs = true; $("#t-incs", root).checked = true; select(i.id, true); return; }
+    if (t === "full") {
+      const card = $(".mapcard", root);
+      if (document.fullscreenElement) document.exitFullscreen(); else if (card.requestFullscreen) card.requestFullscreen().catch(() => toast("Fullscreen is not available in this browser.", "info"));
+    }
+  };
+  const onFullscreen = () => {
+    const on = !!document.fullscreenElement && document.fullscreenElement.classList.contains("mapcard");
+    const b = $("#t-full", root); if (b) { b.textContent = on ? "Exit fullscreen" : "Fullscreen"; b.setAttribute("aria-pressed", String(on)); }
+    setTimeout(() => lm.impl && lm.impl.invalidate && lm.impl.invalidate(), 150);
+  };
+  document.addEventListener("fullscreenchange", onFullscreen);
+  const onFilter = (e) => {
+    if (e.target.id === "t-cams" || e.target.id === "t-incs") { st.show[e.target.id === "t-cams" ? "cams" : "incs"] = e.target.checked; drawMap(); return; }
+    if (e.target.id === "f-camstate") { st.f.camstate = e.target.value; drawMap(); return; } const m = { "f-hazard": "hazard", "f-severity": "severity", "f-status": "status", "f-camera": "camera" }[e.target.id]; if (m) { st.f[m] = e.target.value; renderAll(); } };
   const onSearch = (e) => { st.query = e.detail || ""; st.sigs = {}; if (st.d) renderAll(); };
   root.addEventListener("click", onClick); root.addEventListener("change", onFilter); window.addEventListener("sxsearch", onSearch);
 
@@ -545,7 +614,7 @@ export async function render(root, ctx = {}) {
   const offEvents = onEvents(["incident.", "alert.", "camera."], () => { if (!st.forceDemo) refresh().catch(() => {}); }, 500);
   st.timer = setInterval(() => { if (!st.forceDemo && !document.hidden) refresh().catch(() => {}); }, POLL_MS);
   return () => {
-    offEvents(); offExtras(); clearInterval(st.timer); clearTimeout(st.hlTimer); window.removeEventListener("sxsearch", onSearch);
+    offEvents(); offExtras(); clearInterval(st.timer); clearTimeout(st.hlTimer); window.removeEventListener("sxsearch", onSearch); document.removeEventListener("fullscreenchange", onFullscreen);
     st.ev.forEach((u) => u && URL.revokeObjectURL(u)); st.snap.forEach((u) => u && URL.revokeObjectURL(u)); st.detUrl.forEach((u) => u && URL.revokeObjectURL(u));
     delete document.body.dataset.demoCounts; lm.destroy();
   };

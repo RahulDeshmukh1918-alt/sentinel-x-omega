@@ -101,7 +101,7 @@ export function incidentRow(inc) {
       <span class="inc-meta">${inc.camera_code || "—"} · ${statusText(inc.status)} · ${inc.when || relTime(inc.detection_timestamp)}</span></span>
     <span class="inc-end">${sevBadge(inc.severity)}<span class="inc-risk" title="Risk score">${risk}</span></span></button></li>`;
 }
-export const statusText = (s) => ({ OPEN: "NEEDS REVIEW", ACKNOWLEDGED: "ACKNOWLEDGED", IN_PROGRESS: "IN PROGRESS", RESOLVED: "RESOLVED", FALSE_ALARM: "DISMISSED" }[s] || String(s));
+export const statusText = (s) => ({ OPEN: "DETECTED", UNDER_REVIEW: "UNDER REVIEW", ACKNOWLEDGED: "ACKNOWLEDGED", IN_PROGRESS: "RESPONDING", RESOLVED: "RESOLVED", FALSE_ALARM: "DISMISSED" }[s] || String(s));
 
 export function cameraCard(c) {
   return html`<li class="netcam"><span class="cam-dot ${c.state}" aria-hidden="true"></span>
