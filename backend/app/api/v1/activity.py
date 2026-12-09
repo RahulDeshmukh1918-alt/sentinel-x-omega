@@ -19,7 +19,8 @@ router = APIRouter(prefix="/activity", tags=["activity"])
 ACTIONS = ("INCIDENT_CREATED", "INCIDENT_REPORTED", "INCIDENT_ESCALATED", "INCIDENT_UPDATED", "ALERT_CREATED",
            "ALERT_ACKNOWLEDGED", "CAMERA_ONLINE", "CAMERA_OFFLINE")
 # status words as written by incident_service (labels.change): "Detected → Resolved"
-_STATUS_KINDS = (("→ Resolved", "resolved"), ("→ False alarm", "dismissed"), ("→ Acknowledged", "acknowledged"),
+_STATUS_KINDS = (("→ Resolved", "resolved"), ("→ Dismissed", "dismissed"), ("→ False alarm", "dismissed"),   # older rows say False alarm
+                  ("→ Acknowledged", "acknowledged"),
                  ("→ Responding", "responding"), ("→ Under review", "review"), ("→ Detected", "reopened"))
 
 
@@ -73,7 +74,7 @@ def activity(limit: int = Query(30, ge=1, le=100), db: Session = Depends(get_db)
             if hit is None:
                 continue
             kind = hit
-            title = {"resolved": "resolved", "dismissed": "dismissed as a false alarm", "acknowledged": "acknowledged",
+            title = {"resolved": "resolved", "dismissed": "dismissed (false alarm)", "acknowledged": "acknowledged",
                      "responding": "marked responding", "review": "put under review",
                      "reopened": "re-opened"}[hit]
             title = f"{ref or 'Incident'} {title}"

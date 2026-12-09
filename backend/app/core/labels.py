@@ -9,7 +9,7 @@ _SPECIAL = {
     "ROAD_ACCIDENT": "Road accident",
     "ELECTRICAL_SPARK": "Electrical spark",
     "PERSON_FALL": "Person fall",
-    "FALSE_ALARM": "False alarm",
+    "FALSE_ALARM": "Dismissed",
     "IN_PROGRESS": "Responding",
     "UNDER_REVIEW": "Under review",
     "OPEN": "Detected",
@@ -34,5 +34,5 @@ def incident_ref(incident_id: int | None) -> str:
 
 
 def change(old: Enum | str | None, new: Enum | str | None) -> str:
-    """``Open → Resolved``."""
+    """``Detected → Resolved``."""
     return f"{label(old)} → {label(new)}"
