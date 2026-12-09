@@ -127,6 +127,13 @@ erDiagram
 | `response_actions.dispatch_status` | always `NOT_DISPATCHED` - makes the advisory nature explicit |
 | `system_logs.entity_type`, `entity_id` | per-incident history timeline |
 
+### Added with the live-camera upgrade
+
+* `cameras.detection_enabled` (BOOLEAN, default true) and `cameras.hazard_types` (comma-separated hazard values, NULL = all supported).
+* `incidents.resolved_at` (timestamp, set when an incident is resolved or dismissed and cleared when re-opened; used for resolution-time analytics).
+
+Both are added in place to existing databases at start-up (`init_db`), like the earlier demo-camera columns.
+
 ## Referential actions
 
 * Deleting an incident cascades to its detections, alerts and response actions.

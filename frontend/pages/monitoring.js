@@ -5,7 +5,7 @@ import { api, session } from "../js/api.js";
 import { auditList, evidenceFor, handleLifecycleClick, lifecycleButtons } from "../js/actions.js";
 import {
   $, FILTER_HAZARDS, bindHazardFilter, bySeverityThenTime, camCode, demoBadge, sourceName, errorToast, fmtPct, getHazardFilter,
-  hazardFilterControl, html, incId, label, modelBanner, mount, place, relTime, severityBadge, statusBadge, toast,
+  hazardFilterControl, html, incId, label, modelBanner, mount, place, relTime, severityBadge, statusBadge, streamBadge, toast,
 } from "../js/dashboard.js";
 
 const LIVE_JOB = (j) => j && (j.status === "RUNNING" || j.status === "QUEUED");
@@ -78,16 +78,15 @@ export async function render(root, { refreshSummary }) {
       const url = evidence || await snapshotFor(job);
       return { c, job, url, top, evidence: !!evidence };
     }));
-    const sig = JSON.stringify(tiles.map(({ c, job, url, top }) => [c.id, c.status, c.monitoring_job_id, url, job && [job.status, job.frames_read, job.current_clip],
+    const sig = JSON.stringify(tiles.map(({ c, job, url, top }) => [c.id, c.status, c.stream_status, c.monitoring_job_id, url, job && [job.status, job.frames_read, job.current_clip],
       top && [top.id, top.severity, top.peak_confidence, top.last_detection_at], enabled]));
     if (!cameras.length) return setHtml("feeds", "none", html`<div class="card"><div class="empty">No cameras configured. Add one on the Cameras page or run <span class="mono">python scripts/setup/seed_demo.py</span>.</div></div>`);
     setHtml("feeds", sig, html`${tiles.map(({ c, job, url, top, evidence }) => {
       const live = LIVE_JOB(job);
-      const tag = c.source_type === "FILE" ? "Demo clip" : live ? "Live" : "Idle";
       const offline = c.status === "OFFLINE" || c.status === "ERROR";
       return html`<div class="feed">
         <div class="feed-box ${top ? `sev-${top.severity}` : "clear"}">
-          <div class="feed-head"><a href="#/camera/${c.id}" title="Camera details">${camCode(c.id)} · ${c.name}${c.location_name ? ` — ${c.location_name}` : ""}</a><span class="tag ${live && c.source_type !== "FILE" ? "live" : ""}">${tag}</span></div>
+          <div class="feed-head"><a href="#/camera/${c.id}" title="Camera details">${camCode(c.id)} · ${c.name}${c.location_name ? ` — ${c.location_name}` : ""}</a>${streamBadge(c)}</div>
           <div class="feed-frame">
           ${url ? html`<img alt="Latest frame analysed for ${c.name}" src="${url}">`
             : html`<div class="no-signal">${offline ? "NO SIGNAL" : "NOT MONITORED"}<span class="muted small" style="letter-spacing:0">${c.last_error || "Start monitoring to analyse this source"}</span></div>`}
@@ -112,11 +111,11 @@ export async function render(root, { refreshSummary }) {
   function renderNetwork(cameras) {
     const online = cameras.filter((c) => c.status === "ONLINE").length;
     $("#net-title", root).innerHTML = String(html`Camera network<span class="sep">·</span>${online} / ${cameras.length} online`);
-    setHtml("net", JSON.stringify(cameras.map((c) => [c.id, c.status, c.monitoring_job_id, c.last_seen_at])), html`${cameras.map((c) => {
-      const cls = c.status === "ONLINE" ? "" : c.status === "ERROR" ? "err off" : "off";
+    setHtml("net", JSON.stringify(cameras.map((c) => [c.id, c.status, c.stream_status, c.monitoring_job_id, c.last_seen_at])), html`${cameras.map((c) => {
+      const cls = c.stream_status === "OFFLINE" ? "off" : c.stream_status === "ERROR" ? "err off" : "";
       return html`<a class="node ${cls}" href="#/cameras" title="${c.name} · ${c.source_type} ${c.source_display}${c.last_error ? ` · ${c.last_error}` : ""}">
         <div class="nm"><span class="dot"></span>${camCode(c.id)}</div>
-        <div class="sub">${c.location_name || c.name} · ${c.monitoring_job_id ? "monitoring" : c.status.toLowerCase()}</div></a>`;
+        <div class="sub">${c.location_name || c.name} · ${c.stream_status.toLowerCase()}${c.stream_status === "DEMO" && c.monitoring_job_id ? " · analysing" : ""}</div></a>`;
     })}`);
   }
 

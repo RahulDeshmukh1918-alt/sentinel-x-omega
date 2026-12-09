@@ -2,14 +2,15 @@
 import { api, session, setUnauthorizedHandler } from "./api.js";
 import { $, $$, errorToast, html, mount, raw } from "./dashboard.js";
 import { icon } from "./ui.js";
+import { link, onEvents, startRealtime, stopRealtime } from "./realtime.js";
 
 // Sidebar: MONITOR / MANAGE / SYSTEM groups. `nav` is the sidebar label, `title` the page heading.
 const ROUTES = [
   { path: "overview", title: "Overview", heading: "Situation overview", module: "../pages/overview.js", group: "Monitor", icon: "overview" },
   { path: "monitoring", title: "Live Monitoring", nav: "Live monitoring", module: "../pages/monitoring.js", icon: "monitoring" },
-  { path: "incidents", title: "Incidents", module: "../pages/incidents.js", count: "incidents", icon: "incidents" },
-  { path: "alerts", title: "Alerts", module: "../pages/alerts.js", count: "alerts", icon: "alerts" },
-  { path: "cameras", title: "Cameras", module: "../pages/cameras.js", group: "Manage", icon: "cameras" },
+  { path: "incidents", title: "Incidents", nav: "Incident management", module: "../pages/incidents.js", count: "incidents", icon: "incidents" },
+  { path: "alerts", title: "Alerts", nav: "Alert history", module: "../pages/alerts.js", count: "alerts", icon: "alerts" },
+  { path: "cameras", title: "Cameras", nav: "Camera network", module: "../pages/cameras.js", group: "Manage", icon: "cameras" },
   { path: "map", title: "Incident Map", nav: "Locations", module: "../pages/map.js", icon: "locations" },
   { path: "analytics", title: "Analytics", module: "../pages/analytics.js", icon: "analytics" },
   { path: "settings", title: "Settings", module: "../pages/settings.js", icon: "settings" },
@@ -61,6 +62,10 @@ function renderShell() {
       <a class="brand-mark" href="#/overview" aria-label="SENTINEL-X OMEGA home"><span class="sigil">${icon("shield", 22)}</span>
         <span class="brand-name">SENTINEL-X OMEGA<small>AI multi-hazard command</small></span></a>
       <span id="status-pills" class="btn-row"></span><div class="spacer"></div>
+      <a class="pill idle" id="alerts-pill" href="#/alerts" title="Unacknowledged alerts">0 active alerts</a>
+      <span class="pill demo" id="demo-pill" title="Illustrative demo data and demo detectors; nothing is sent to emergency services">DEMO MODE</span>
+      <span class="pill idle" id="link-pill" title="How this page receives updates">Connecting…</span>
+      <div class="clockbox" aria-label="Current date and time"><b id="clock">--:--:--</b><small id="datebox"></small></div>
       <form class="searchbox" role="search" id="search-form">${icon("search", 18)}<label class="sr-only" for="global-search">Search incidents and cameras</label>
         <input id="global-search" type="search" placeholder="Search incidents, cameras…" autocomplete="off"><kbd aria-hidden="true">Ctrl K</kbd></form>
       <a class="icon-btn" href="#/alerts" id="bell" aria-label="Notifications: open alerts">${icon("alerts", 20)}<span class="badge-n hidden" id="bell-n">0</span></a>
@@ -77,6 +82,11 @@ function renderShell() {
     </div></div>`);
   $("#logout").addEventListener("click", () => { session.clear(); renderLogin("Signed out."); });
   bindSearch();
+  startRealtime();
+  renderLink();
+  state.offLink = () => window.removeEventListener("sxlink", renderLink);
+  window.addEventListener("sxlink", renderLink);
+  state.offEvents = onEvents(["incident.", "alert.", "camera."], () => refreshSummary(), 600);
   tickClock();
   refreshSummary();
   state.timer = setInterval(tickClock, 1000);
@@ -107,7 +117,24 @@ function bindSearch() {
   }
 }
 
+function renderLink() {
+  const el = $("#link-pill");
+  if (!el) return;
+  const [cls, text, tip] = {
+    live: ["ok", "Live updates", "Connected: new incidents, alerts and camera status arrive instantly"],
+    connecting: ["idle", "Connecting…", "Opening the real-time channel"],
+    polling: ["warn", "Polling", "The real-time channel is not connected; this page refreshes every few seconds instead"],
+    off: ["idle", "Offline", "Not signed in"],
+  }[link.state] || ["idle", link.state, ""];
+  el.className = `pill ${cls}`;
+  el.textContent = text;
+  el.title = tip;
+}
+
 function stopShell() {
+  stopRealtime();
+  if (state.offLink) state.offLink();
+  if (state.offEvents) state.offEvents();
   clearInterval(state.timer);
   clearInterval(state.summaryTimer);
   if (state.cleanup) { try { state.cleanup(); } catch { /* ignore */ } state.cleanup = null; }
@@ -119,6 +146,8 @@ function tickClock() {
   const now = new Date();
   el.textContent = now.toLocaleTimeString(undefined, { hour12: false });
   el.title = `${now.toISOString().slice(11, 19)} UTC`;
+  const d = $("#datebox");
+  if (d) d.textContent = now.toLocaleDateString(undefined, { weekday: "short", day: "2-digit", month: "short", year: "numeric" });
 }
 
 function setCount(id, n, alerting = false) {
@@ -134,6 +163,8 @@ function setCount(id, n, alerting = false) {
 function renderStatus(health, summary) {
   const pills = $("#status-pills");
   if (!pills) return;
+  const demoPill = $("#demo-pill");
+  if (demoPill) demoPill.hidden = !!summary && summary.model.model_status === "READY";
   const sys = !health ? html`<span class="pill bad" title="The API did not answer; any figures shown are demo data">System unreachable</span>`
     : health.status === "ok" ? html`<span class="pill ok" title="API and database reachable">System online</span>`
       : html`<span class="pill warn" title="Database: ${health.database}">System degraded</span>`;
@@ -166,6 +197,12 @@ async function refreshSummary() {
     // while the overview shows illustrative demo data it owns the badges; do not overwrite them with live counts
     const demoCounts = document.body.dataset.demoCounts === "1";
     if (!demoCounts) { setCount("alerts", summary.unacknowledged_alerts, true); setCount("incidents", summary.active_incidents); }
+    const pill = $("#alerts-pill");
+    if (pill && !demoCounts) {
+      const n = summary.unacknowledged_alerts;
+      pill.textContent = `${n} active alert${n === 1 ? "" : "s"}`;
+      pill.className = `pill ${n ? "bad" : "idle"}`;
+    }
     const bell = demoCounts ? null : $("#bell-n");
     if (bell) { bell.textContent = String(summary.unacknowledged_alerts); bell.classList.toggle("hidden", !summary.unacknowledged_alerts); }
   }

@@ -30,6 +30,10 @@ class Camera(TimestampMixin, Base):
     code: Mapped[str | None] = mapped_column(String(20), unique=True)
     scenario: Mapped[str | None] = mapped_column(String(32))
     is_demo: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="0")
+    # Camera configuration: detection can be switched off per camera, and limited to some hazards
+    # (comma-separated HazardType values; NULL = everything the detector supports).
+    detection_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="1")
+    hazard_types: Mapped[str | None] = mapped_column(String(255))
 
     location = relationship("Location", back_populates="cameras")
     incidents = relationship("Incident", back_populates="camera")

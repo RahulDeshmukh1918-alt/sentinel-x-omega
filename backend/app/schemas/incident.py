@@ -52,6 +52,14 @@ class AlertOut(ORMModel):
     incident_type: HazardType | None = None
     camera_name: str | None = None
     location_name: str | None = None
+    camera_id: int | None = None
+    camera_code: str | None = None
+    latitude: float | None = None
+    longitude: float | None = None
+    has_location: bool = False          # False -> the feed shows "Location unavailable"; the map skips it
+    risk_score: float | None = None
+    is_demo: bool = False
+    lifecycle: str = "ACTIVE"           # ACTIVE | ACKNOWLEDGED | RESOLVED
 
 
 class DetectionOut(ORMModel):
@@ -127,6 +135,7 @@ class IncidentOut(BaseModel):
     last_detection_at: UTCDateTime
     peak_confidence: float | None
     frames_observed: int
+    resolved_at: UTCDateTime | None = None
     recommended_action: str | None
     recommended_department: str | None
     created_at: UTCDateTime
@@ -159,6 +168,7 @@ class IncidentOut(BaseModel):
             source_label=inc.source_label, description=inc.description,
             detection_timestamp=inc.detection_timestamp, last_detection_at=inc.last_detection_at,
             peak_confidence=inc.peak_confidence, frames_observed=inc.frames_observed,
+            resolved_at=inc.resolved_at,
             recommended_action=latest.recommended_action if latest else None,
             recommended_department=latest.recommended_department if latest else None,
             created_at=inc.created_at, updated_at=inc.updated_at,

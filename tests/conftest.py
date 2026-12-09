@@ -42,6 +42,7 @@ def make_settings(tmp_path: Path, sample_dir: Path, **overrides) -> Settings:
         "UPLOAD_DIR": str(tmp_path / "uploads"),
         "SERVE_FRONTEND": "false",
         "LOG_LEVEL": "WARNING",
+        "CAMERA_RECONNECT_SECONDS": "0",  # tests that cover reconnecting opt in
     }
     env.update({k.upper(): str(v) for k, v in overrides.items()})
     return load_settings(env=env, dotenv_path=tmp_path / "no.env")

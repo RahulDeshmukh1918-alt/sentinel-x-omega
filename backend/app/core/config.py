@@ -145,7 +145,11 @@ class Settings(BaseModel):
     severity_band_high_max: float = 75
 
     # --- incidents ---------------------------------------------------------
+    # Same camera + same hazard inside this window is merged into the open incident instead of raising a new alert
+    # (the cooldown). The incident stays open when the hazard disappears; an operator resolves it.
     incident_dedup_window_seconds: int = Field(default=300, ge=0)
+    # Live cameras (RTSP / webcam) that drop are retried this often until stopped; 0 disables reconnecting.
+    camera_reconnect_seconds: int = Field(default=5, ge=0, le=3600)
     incident_update_every_n_hits: int = Field(default=10, ge=1)
     max_detections_stored_per_event: int = Field(default=20, ge=1, le=500)
 

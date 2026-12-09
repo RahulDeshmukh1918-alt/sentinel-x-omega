@@ -662,3 +662,74 @@ html, body { overflow-x: hidden; }
 /* leaflet.css is injected after the app CSS, so its white popup wins at equal specificity: scope the dark theme here. */
 .leaflet-container .more-popup .leaflet-popup-content-wrapper, .leaflet-container .more-popup .leaflet-popup-tip { background: rgba(8, 14, 28, 0.97); color: #e6edf7; border: 1px solid rgba(255, 255, 255, 0.16); box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55); }
 .leaflet-container .more-popup a.leaflet-popup-close-button { color: #9fb0c8; }
+
+/* ---------- control-room additions ---------- */
+.clockbox { display: flex; flex-direction: column; align-items: flex-end; line-height: 1.15; min-width: 92px; }
+.clockbox b { font: 700 16px var(--font-head); letter-spacing: 0.04em; font-variant-numeric: tabular-nums; }
+.clockbox small { font-size: 11px; color: var(--muted); }
+a.pill { text-decoration: none; }
+a.pill.bad:hover { filter: brightness(1.15); }
+.pill[hidden], .badge[hidden] { display: none !important; }
+
+/* ---------- alert history page ---------- */
+.alerts2 { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+.alerts2 .mapside { position: sticky; top: 88px; display: grid; gap: 12px; }
+.alerts2 #amap { height: 360px; }
+.feed-filters { display: flex; flex-wrap: wrap; gap: 10px; padding: 12px 20px 4px; }
+.feed-filters .field { display: grid; gap: 4px; font-size: 12px; color: var(--muted); min-width: 140px; }
+.feed-filters .field.grow { flex: 1 1 220px; }
+.alert-row2 { display: flex; gap: 12px; padding: 12px 20px; border-bottom: 1px solid rgba(255, 255, 255, 0.07); cursor: pointer; border-left: 3px solid transparent; transition: background 0.15s; }
+.alert-row2:hover { background: rgba(255, 255, 255, 0.04); }
+.alert-row2.sel { background: rgba(30, 144, 255, 0.12); border-left-color: var(--accent); }
+.alert-row2.sev-CRITICAL { border-left-color: var(--critical); }
+.alert-row2.done { opacity: 0.72; }
+.alert-row2 .tile { flex: none; width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; background: rgba(255, 255, 255, 0.07); }
+.alert-row2 .title { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.noloc { color: var(--demo); font-weight: 600; }
+@media (max-width: 1100px) { .alerts2 { grid-template-columns: 1fr; } .alerts2 .mapside { position: static; } }
+
+/* ---------- analytics ---------- */
+.analytics-bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; margin-bottom: 8px; }
+.analytics-bar .field { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
+.section-h { font: 600 13px var(--font-head); letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); margin: 14px 2px 2px; }
+.sub-h { font: 600 11px var(--font); letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); margin: 14px 0 6px; }
+.kpis4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-bottom: 4px; }
+.chart-legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--muted); margin-top: 6px; }
+.lg-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; }
+
+/* ---------- camera cards / forms ---------- */
+.badge.stream-DEMO { color: var(--demo); border-color: rgba(246, 196, 69, 0.7); background: var(--demo-bg); }
+.badge.stream-LIVE { background: var(--ok-bg); }
+.feed-frame .ov.demo-ov { top: 8px; left: 8px; bottom: auto; background: rgba(246, 196, 69, 0.9); color: #1b1300; font-weight: 700; letter-spacing: 0.05em; font-size: 10.5px; }
+.feed-frame .ov.hazard-ov { background: rgba(255, 77, 94, 0.92); color: #fff; font-weight: 700; }
+.field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.check { display: flex; gap: 8px; align-items: center; font-size: 13px; }
+.hz-pick { border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 12px; padding: 8px 12px; display: grid; gap: 4px; }
+.hz-pick legend { font-size: 12px; color: var(--muted); padding: 0 6px; }
+.ok-text { color: var(--ok); } .bad-text { color: var(--critical); }
+.feed-frame video { width: 100%; height: 100%; object-fit: cover; display: block; background: #02060d; }
+.feed-frame .ov { padding: 2px 7px; border-radius: 6px; }
+.cam-detail { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+.cam-detail .minimap { height: 260px; }
+.seg.small button { padding: 4px 10px; font-size: 12px; }
+@media (max-width: 1100px) { .cam-detail { grid-template-columns: 1fr; } }
+
+/* ---------- live alert feed (overview) ---------- */
+.alertlist.feed li { display: flex; gap: 10px; align-items: flex-start; padding: 10px 6px; cursor: pointer; border-radius: 10px; border-bottom: 1px solid rgba(255, 255, 255, 0.06); }
+.alertlist.feed li:hover { background: rgba(255, 255, 255, 0.04); }
+.alertlist.feed li.sel { background: rgba(30, 144, 255, 0.13); }
+.alertlist.feed li.done { opacity: 0.7; }
+.alertlist.feed .tile { flex: none; width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center; background: rgba(255, 255, 255, 0.07); }
+.alertlist.feed .am { flex: 1; min-width: 0; }
+.feed-acts { display: flex; flex-direction: column; gap: 4px; }
+.now-hazard { display: flex; gap: 12px; align-items: center; }
+
+/* keep the top bar on one line at desktop widths: compact search, tighter gaps */
+@media (min-width: 1100px) {
+  .topnav { flex-wrap: nowrap; gap: 10px; }
+  .topnav .searchbox input { width: 190px; padding-right: 12px; }
+  .topnav .searchbox kbd { display: none; }
+  .topnav .pill { padding: 4px 10px; font-size: 12px; white-space: nowrap; }
+  .topnav #status-pills { flex-wrap: nowrap; }
+}
+[hidden] { display: none !important; }

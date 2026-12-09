@@ -16,6 +16,7 @@ from backend.app.core.labels import change, incident_ref, label
 from backend.app.models import ResponseAction
 from backend.app.services.alert_service import AlertAgent
 from backend.app.services.audit_service import AuditAgent
+from backend.app.services.events import hub
 from backend.app.services.incident_service import IncidentManagementAgent
 from backend.app.services.pipeline import SourceContext
 from backend.app.services.response_service import ResponseRecommendation, ResponseRecommendationAgent
@@ -68,6 +69,15 @@ class DatabaseIncidentSink:
                     self._escalate(session, incident, result.previous_severity, ctx)
                 session.commit()
                 self._hits_written[incident.id] = event.total_hits
+                facts = dict(incident_id=incident.id, camera_id=incident.camera_id, severity=incident.severity.value,
+                             hazard_type=incident.incident_type.value, is_demo=event.is_demo)
+                if result.created:
+                    hub.publish("incident.created", **facts)
+                    hub.publish("alert.created", **facts)
+                else:
+                    hub.publish("incident.updated", **facts)
+                    if result.escalated:
+                        hub.publish("alert.created", **facts)
                 return incident.id
             except Exception as exc:
                 session.rollback()
@@ -85,6 +95,11 @@ class DatabaseIncidentSink:
                     self._escalate(session, result.incident, result.previous_severity, ctx)
                 session.commit()
                 self._hits_written[incident_id] = event.total_hits
+                if result is not None:
+                    hub.publish("incident.updated", incident_id=incident_id, camera_id=result.incident.camera_id,
+                                severity=result.incident.severity.value)
+                    if result.escalated:
+                        hub.publish("alert.created", incident_id=incident_id, camera_id=result.incident.camera_id)
             except Exception:
                 session.rollback()
                 logger.exception("failed to update incident %s", incident_id)

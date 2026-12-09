@@ -136,6 +136,15 @@ def hazards_for(settings: Settings, cam: Camera, requested: list[HazardType] | N
     """Hazards a camera job reports: explicit request > the demo camera's scenario > CAMERA_HAZARDS setting."""
     if requested:
         return requested
+    if cam.hazard_types:  # configured on the camera by an administrator
+        configured = []
+        for value in cam.hazard_types.split(","):
+            try:
+                configured.append(HazardType(value))
+            except ValueError:
+                pass
+        if configured:
+            return configured
     if cam.scenario:
         try:
             return [HazardType(cam.scenario)]
@@ -146,6 +155,8 @@ def hazards_for(settings: Settings, cam: Camera, requested: list[HazardType] | N
 
 def start_camera_job(settings: Settings, jobs: DetectionJobManager, cam: Camera,
                      hazards: list[HazardType] | None = None) -> DetectionJob:
+    if not cam.detection_enabled:
+        raise AppError(409, "DETECTION_DISABLED", f"detection is switched off for {cam.name}; enable it first")
     uri = cam.source_uri
     if cam.source_type == SourceType.FILE:
         try:

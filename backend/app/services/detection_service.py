@@ -7,6 +7,7 @@ always releases them, whether it completes, is stopped, or fails.
 from __future__ import annotations
 
 import logging
+import os
 import threading
 import time
 import uuid
@@ -27,12 +28,28 @@ from backend.app.database import connection
 from backend.app.models import Camera
 from backend.app.models.base import utcnow
 from backend.app.services.audit_service import AuditAgent
-from backend.app.services.incident_workflow import DatabaseIncidentSink
+from backend.app.services.events import hub
+from backend.app.services.incident_workflow import _WRITE_LOCK, DatabaseIncidentSink
 from backend.app.services.pipeline import HazardPipeline, PipelineConfig, PipelineStats, SourceContext
 from backend.app.services.response_service import ResponseRecommendationAgent
 from backend.app.services.risk_service import RiskAssessmentAgent, RiskConfig
 
 logger = logging.getLogger(__name__)
+
+
+class _StoppedWhileReconnecting(Exception):
+    """Internal: an operator stopped a job that was waiting for its camera to come back."""
+
+
+def resolve_source_uri(uri: str) -> str:
+    """``env:NAME`` keeps a stream URL (and its credentials) out of the database: it is read from the server's
+    environment variable NAME only when the stream is opened."""
+    if uri.startswith("env:"):
+        value = os.environ.get(uri[4:].strip(), "")
+        if not value:
+            raise VideoSourceError("CAMERA_UNAVAILABLE", f"environment variable {uri[4:].strip()} is not set")
+        return value
+    return uri
 
 
 class DetectorProvider:
@@ -88,6 +105,9 @@ class DetectionJob:
     confirm_collisions: bool = True     # False: accident classifier skipped for this job (demo camera)
     accident_classifier_used: bool = False  # set when the job starts: collisions confirmed by the classifier
     current_clip: str | None = None     # playlist cameras: the clip being analysed
+    last_frame_at: datetime | None = None   # wall-clock time of the last frame the detector analysed
+    reconnecting: bool = False              # live source lost; waiting to reconnect (camera shows OFFLINE)
+    reconnect_attempts: int = 0
     evidence_saved: set = field(default_factory=set, repr=False)
     stop_event: threading.Event = field(default_factory=threading.Event, repr=False)
     snapshot_jpeg: bytes | None = field(default=None, repr=False)
@@ -113,6 +133,8 @@ class DetectionJob:
             "hazards": list(self.hazards) if self.hazards else None, "location_id": self.location_id,
             "accident_classifier_used": self.accident_classifier_used,
             "current_clip": self.current_clip,
+            "last_frame_at": self.last_frame_at, "reconnecting": self.reconnecting,
+            "reconnect_attempts": self.reconnect_attempts,
         }
 
 
@@ -219,11 +241,26 @@ class DetectionJobManager:
 
         pace = s.file_playback_realtime and job.source_type == SourceType.FILE
         clock = {"t0": None}
+        pulse = {"seen": 0.0, "event": 0.0}
 
         def on_progress(stats: PipelineStats, kept, frame_index: int, time_s: float) -> None:
             job.frames_processed, job.frames_read, job.video_time_s = stats.frames_processed, stats.frames_read, time_s
-            job.current_clip = source.clip_name
-            job.incident_ids = list(stats.incident_ids)
+            job.current_clip = source.clip_name if source is not None else None
+            job.incident_ids = list(dict.fromkeys(prior_incidents + stats.incident_ids))
+            now_wall = time.monotonic()
+            job.last_frame_at = datetime.now(timezone.utc)
+            if job.reconnecting:
+                job.reconnecting = False
+                job.error_message = None
+                self._camera_online(session_factory, job)
+            elif now_wall - pulse["seen"] >= 5.0 and job.camera_id is not None:
+                pulse["seen"] = now_wall
+                self._touch_camera(session_factory, job.camera_id)
+            if kept and now_wall - pulse["event"] >= 1.0 and job.camera_id is not None:
+                pulse["event"] = now_wall
+                top = max(kept, key=lambda d: d.confidence)
+                hub.publish("detection", camera_id=job.camera_id, hazard_type=top.hazard_type.value,
+                            confidence=round(top.confidence, 3), is_demo=top.is_demo)
             for d in kept:
                 job.recent_detections.append({
                     "hazard_type": d.hazard_type.value, "confidence": round(d.confidence, 3),
@@ -248,21 +285,45 @@ class DetectionJobManager:
                         job.evidence_saved.add(incident_id)
                         save_evidence(s, incident_id, job.snapshot_jpeg)
 
-        source = VideoSource(job.source_type, job.source_uri)
+        live = job.source_type in (SourceType.WEBCAM, SourceType.RTSP)
+        retry_s = s.camera_reconnect_seconds if live and job.kind == "camera" else 0
+        source: VideoSource | None = None
+        prior_incidents: list[int] = []   # incidents of earlier connections of this job
         try:
-            source.open()
-            job.total_frames = source.frame_count
-            self._set_camera_status(session_factory, job.camera_id, CameraStatus.ONLINE, None)
-            stats = pipeline.run(source, sink, ctx, stop_event=job.stop_event, on_progress=on_progress,
-                                 on_snapshot=on_snapshot, snapshot_every=s.snapshot_every_n_processed,
-                                 hazards={HazardType(h) for h in job.hazards} if job.hazards else None,
-                                 confirm_collisions=job.confirm_collisions)
-            job.incident_ids = list(stats.incident_ids)
+            while True:
+                try:
+                    if source is None:
+                        source = VideoSource(job.source_type, resolve_source_uri(job.source_uri))
+                    source.open()
+                    job.total_frames = source.frame_count
+                    self._camera_online(session_factory, job)
+                    stats = pipeline.run(source, sink, ctx, stop_event=job.stop_event, on_progress=on_progress,
+                                         on_snapshot=on_snapshot, snapshot_every=s.snapshot_every_n_processed,
+                                         hazards={HazardType(h) for h in job.hazards} if job.hazards else None,
+                                         confirm_collisions=job.confirm_collisions)
+                    break
+                except VideoSourceError as exc:
+                    # A live camera that drops (or is not reachable yet) is retried until someone stops the job.
+                    if retry_s <= 0 or exc.code not in ("CAMERA_UNAVAILABLE", "STREAM_LOST"):
+                        raise
+                    prior_incidents[:] = list(dict.fromkeys(prior_incidents + job.incident_ids))
+                    self._connection_lost(session_factory, job, exc.message)
+                    if source is not None:
+                        source.release()
+                    source = None
+                    if job.stop_event.wait(retry_s):
+                        raise _StoppedWhileReconnecting()
+            job.incident_ids = list(dict.fromkeys(prior_incidents + stats.incident_ids))
             job.status = JobStatus.STOPPED if stats.stopped_early else JobStatus.COMPLETED
             self._audit(session_factory, "DETECTION_FINISHED",
                         f"job {job.id} {job.status.value.lower()}: {stats.frames_processed} frames analysed, "
-                        f"{stats.events_confirmed} confirmed events, incidents {stats.incident_ids}",
+                        f"{stats.events_confirmed} confirmed events, incidents {job.incident_ids}",
                         camera_id=job.camera_id)
+            if job.camera_id is not None and job.source_type != SourceType.FILE and job.status == JobStatus.STOPPED:
+                self._set_camera_status(session_factory, job.camera_id, CameraStatus.UNKNOWN, None)
+        except _StoppedWhileReconnecting:
+            job.status = JobStatus.STOPPED
+            self._set_camera_status(session_factory, job.camera_id, CameraStatus.UNKNOWN, None)
         except VideoSourceError as exc:
             job.status, job.error_code, job.error_message = JobStatus.FAILED, exc.code, exc.message
             new_status = CameraStatus.OFFLINE if exc.code in ("CAMERA_UNAVAILABLE", "STREAM_LOST") else CameraStatus.ERROR
@@ -275,24 +336,51 @@ class DetectionJobManager:
             self._audit(session_factory, "DETECTION_FAILED", f"job {job.id}: {exc}", status=LogStatus.FAILURE,
                         camera_id=job.camera_id)
         finally:
-            source.release()
+            if source is not None:
+                source.release()
             job.finished_at = datetime.now(timezone.utc)
             if job.delete_source_after and not s.keep_uploaded_videos:
                 Path(job.source_uri).unlink(missing_ok=True)
+
+    def _camera_online(self, session_factory, job: DetectionJob) -> None:
+        self._set_camera_status(session_factory, job.camera_id, CameraStatus.ONLINE, None)
+
+    def _connection_lost(self, session_factory, job: DetectionJob, message: str) -> None:
+        job.reconnecting = True
+        job.reconnect_attempts += 1
+        job.error_message = message
+        if job.reconnect_attempts == 1 or job.reconnect_attempts % 12 == 0:  # do not flood the audit log
+            self._audit(session_factory, "CAMERA_CONNECTION_LOST",
+                        f"job {job.id}: {message}; retrying every {self.settings.camera_reconnect_seconds}s",
+                        status=LogStatus.WARNING, camera_id=job.camera_id)
+        self._set_camera_status(session_factory, job.camera_id, CameraStatus.OFFLINE, message)
+
+    @staticmethod
+    def _touch_camera(session_factory, camera_id: int) -> None:
+        try:
+            with _WRITE_LOCK, session_factory() as session:
+                cam = session.get(Camera, camera_id)
+                if cam is not None:
+                    cam.last_seen_at = utcnow()
+                    session.commit()
+        except Exception:
+            logger.exception("could not record the last frame time of camera %s", camera_id)
 
     @staticmethod
     def _set_camera_status(session_factory, camera_id: int | None, status: CameraStatus, error: str | None) -> None:
         if camera_id is None:
             return
         try:
-            with session_factory() as session:
+            with _WRITE_LOCK, session_factory() as session:
                 cam = session.get(Camera, camera_id)
                 if cam is not None:
+                    changed = cam.status != status
                     cam.status = status
                     cam.last_error = error[:255] if error else None
                     if status == CameraStatus.ONLINE:
                         cam.last_seen_at = utcnow()
                     session.commit()
+                    hub.publish("camera.status", camera_id=camera_id, status=status.value, changed=changed)
         except Exception:
             logger.exception("could not update camera %s status", camera_id)
 

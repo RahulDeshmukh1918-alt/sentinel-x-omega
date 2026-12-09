@@ -104,8 +104,17 @@ function patchLeaflet(L) {
   return L;
 }
 
-export const camState = (c) => c.monitoring_job_id ? ["monitoring", "Monitoring"] : c.status === "ONLINE" ? ["online", "Online"]
-  : c.status === "OFFLINE" || c.status === "ERROR" ? ["offline", label(c.status)] : ["unknown", "Not started"];
+export const camState = (c) => {
+  switch (c.stream_status) {   // derived by the backend; falls back to the older fields for the offline demo set
+    case "LIVE": return ["online", "Live"];
+    case "DEMO": return c.monitoring_job_id ? ["monitoring", "Demo · analysing"] : ["unknown", "Demo clip"];
+    case "PROCESSING": return ["monitoring", "Connecting"];
+    case "OFFLINE": return ["offline", "Offline"];
+    case "ERROR": return ["offline", "Error"];
+    default: return c.monitoring_job_id ? ["monitoring", "Monitoring"] : c.status === "ONLINE" ? ["online", "Online"]
+      : c.status === "OFFLINE" || c.status === "ERROR" ? ["offline", label(c.status)] : ["unknown", "Not started"];
+  }
+};
 export const isResolved = (i) => !ACTIVE.includes(i.status);
 /** Where the incident came from, so seeded/demo results are never mistaken for model detections. */
 export const provenance = (i) => i.source === "MANUAL" ? "Manual report" : i.is_demo ? "Demo detector (synthetic clip)" : "Model detection";

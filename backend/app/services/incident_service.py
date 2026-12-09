@@ -196,6 +196,8 @@ class IncidentManagementAgent:
                                {"allowed": sorted(s.value for s in ALLOWED_TRANSITIONS[incident.status])})
             changes.append(f"status {change(incident.status, status)}")
             incident.status = status
+            # resolution time analytics: stamp when an incident is closed, clear it when it is re-opened
+            incident.resolved_at = utcnow() if status in (IncidentStatus.RESOLVED, IncidentStatus.FALSE_ALARM) else None
         if severity is not None and severity != incident.severity:
             changes.append(f"severity {change(incident.severity, severity)} (operator override)")
             incident.severity = severity

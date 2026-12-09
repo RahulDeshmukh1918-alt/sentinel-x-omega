@@ -96,3 +96,31 @@ def test_timestamps_are_set(db_session):
     inc = make_incident(db_session)
     db_session.commit()
     assert inc.created_at is not None and inc.updated_at is not None
+
+
+def test_init_db_adds_live_camera_columns_to_an_older_database(tmp_path):
+    """Databases created before the live-camera upgrade get the new columns in place, keeping their rows."""
+    from sqlalchemy import create_engine, inspect, text
+
+    from backend.app.database import connection
+
+    url = f"sqlite:///{(tmp_path / 'old.db').as_posix()}"
+    old = create_engine(url)
+    with old.begin() as conn:
+        conn.execute(text("CREATE TABLE cameras (id INTEGER PRIMARY KEY, name VARCHAR(100), source_type VARCHAR(32), "
+                          "source_uri VARCHAR(500), location_id INTEGER, status VARCHAR(32), last_seen_at DATETIME, "
+                          "last_error VARCHAR(255), created_at DATETIME, updated_at DATETIME, code VARCHAR(20), "
+                          "scenario VARCHAR(32), is_demo BOOLEAN NOT NULL DEFAULT 0)"))
+        conn.execute(text("CREATE TABLE incidents (id INTEGER PRIMARY KEY, incident_type VARCHAR(32))"))
+        conn.execute(text("INSERT INTO cameras (id, name, source_type, source_uri, status) VALUES (1, 'Old', 'FILE', 'a.mp4', 'UNKNOWN')"))
+    old.dispose()
+    engine = connection.configure_database(url)
+    try:
+        connection.init_db()
+        cols = {c["name"] for c in inspect(engine).get_columns("cameras")}
+        assert {"detection_enabled", "hazard_types"} <= cols
+        assert "resolved_at" in {c["name"] for c in inspect(engine).get_columns("incidents")}
+        with engine.connect() as conn:
+            assert conn.execute(text("SELECT detection_enabled, name FROM cameras")).one() == (1, "Old")
+    finally:
+        engine.dispose()

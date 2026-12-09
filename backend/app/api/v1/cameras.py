@@ -1,5 +1,10 @@
 from __future__ import annotations
 
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Literal
+
 from fastapi import APIRouter, Depends, Query, Response
 from fastapi.responses import FileResponse
 from sqlalchemy import func, select
@@ -12,11 +17,14 @@ from backend.app.core.enums import ACTIVE_INCIDENT_STATUSES, CameraStatus, Sourc
 from backend.app.core.errors import AppError, conflict, not_found
 from backend.app.core.validators import SourceValidationError, mask_credentials, safe_path_within, validate_source
 from backend.app.database.connection import get_db
-from backend.app.models import Camera, Incident, Location, User
-from backend.app.schemas.camera import CameraCreate, CameraOut, CameraUpdate, LocationCreate, LocationOut, LocationUpdate
+from backend.app.models import Alert, Camera, Incident, Location, User
+from backend.app.schemas.camera import CameraCreate, CameraOut, CameraTest, CameraUpdate, LocationCreate, LocationOut, LocationUpdate
 from backend.app.services.audit_service import AuditAgent
 from backend.app.services.demo_service import detection_method, video_info
-from backend.app.services.detection_service import DetectionJobManager
+from backend.app.services.camera_status import current_hazard, detector_label, stream_status
+from backend.app.services.detection_service import DetectionJobManager, resolve_source_uri
+from backend.app.services.events import hub
+from backend.app.ai.video_source import VideoSource, VideoSourceError
 
 router = APIRouter(tags=["cameras"])
 
@@ -42,7 +50,8 @@ def _check_location(db: Session, location_id: int | None) -> None:
 
 
 def _out(cam: Camera, jobs: DetectionJobManager, db: Session | None = None, settings: Settings | None = None,
-         active: dict[int, int] | None = None, model_info: dict | None = None) -> CameraOut:
+         active: dict[int, int] | None = None, model_info: dict | None = None,
+         alert_counts: dict[int, int] | None = None) -> CameraOut:
     job = jobs.active_for_camera(cam.id)
     latest = job or jobs.latest_for_camera(cam.id)
     status = {"QUEUED": "ANALYSING", "RUNNING": "ANALYSING", "COMPLETED": "COMPLETED",
@@ -58,7 +67,37 @@ def _out(cam: Camera, jobs: DetectionJobManager, db: Session | None = None, sett
     if active is None and db is not None:
         active = _active_counts(db)
     extra["active_incidents"] = (active or {}).get(cam.id, 0)
+    if model_info is None:
+        model_info = jobs.provider.get()[1].as_dict()
+    if alert_counts is None and db is not None:
+        alert_counts = _alert_counts(db)
+    status_now = stream_status(cam, job, latest)
+    extra.update(
+        stream_status=status_now, stream_label=_stream_label(cam, status_now, latest),
+        last_frame_at=(latest.last_frame_at if latest and latest.last_frame_at else cam.last_seen_at),
+        current_hazard=current_hazard(job), alerts_generated=(alert_counts or {}).get(cam.id, 0),
+        reconnecting=bool(job and job.reconnecting), detector=detector_label(model_info))
     return CameraOut.from_camera(cam, job.id if job else None, **extra)
+
+
+def _stream_label(cam: Camera, status: str, latest) -> str:
+    if status == "LIVE":
+        return "Live camera: connected and delivering frames"
+    if status == "DEMO":
+        return "Demo footage: a prerecorded clip, not a live camera"
+    if status == "PROCESSING":
+        return "Connecting: no frame received yet"
+    if status == "ERROR":
+        return (cam.last_error or (latest.error_message if latest else None) or "Processing failed")
+    if latest is not None and latest.reconnecting:
+        return "Connection lost; retrying"
+    return cam.last_error or "Not connected (monitoring is not running)"
+
+
+def _alert_counts(db: Session) -> dict[int, int]:
+    return dict(db.execute(select(Incident.camera_id, func.count(Alert.id))
+                           .join(Incident, Alert.incident_id == Incident.id)
+                           .where(Incident.camera_id.is_not(None)).group_by(Incident.camera_id)).all())
 
 
 def _active_counts(db: Session) -> dict[int, int]:
@@ -69,14 +108,17 @@ def _active_counts(db: Session) -> dict[int, int]:
 
 # ------------------------------------------------------------------ cameras
 @router.get("/cameras", response_model=list[CameraOut])
-def list_cameras(status: CameraStatus | None = Query(None), db: Session = Depends(get_db),
+def list_cameras(status: CameraStatus | None = Query(None),
+                 stream: Literal["LIVE", "DEMO", "PROCESSING", "OFFLINE", "ERROR"] | None = Query(
+                     None, description="filter by derived stream status"), db: Session = Depends(get_db),
                  jobs: DetectionJobManager = Depends(get_job_manager), settings: Settings = Depends(get_app_settings),
                  _: User = Depends(get_current_user)):
     q = select(Camera).options(selectinload(Camera.location)).order_by(Camera.id)
     if status is not None:
         q = q.where(Camera.status == status)
-    active, info = _active_counts(db), jobs.provider.get()[1].as_dict()
-    return [_out(c, jobs, db, settings, active, info) for c in db.scalars(q)]
+    active, info, alerts = _active_counts(db), jobs.provider.get()[1].as_dict(), _alert_counts(db)
+    cams = [_out(c, jobs, db, settings, active, info, alerts) for c in db.scalars(q)]
+    return [c for c in cams if stream is None or c.stream_status == stream]
 
 
 @router.post("/cameras", response_model=CameraOut, status_code=201)
@@ -85,7 +127,14 @@ def create_camera(body: CameraCreate, db: Session = Depends(get_db), settings: S
                   user: User = Depends(require_role(UserRole.ADMIN))):
     uri = _validated_uri(settings, body.source_type, body.source_uri)
     _check_location(db, body.location_id)
-    cam = Camera(name=body.name.strip(), source_type=body.source_type, source_uri=uri, location_id=body.location_id)
+    location_id = body.location_id
+    if location_id is None and body.latitude is not None and body.longitude is not None:
+        location_id = _new_location(db, body.name.strip(), body.latitude, body.longitude, body.address).id
+    elif (body.latitude is None) != (body.longitude is None):
+        raise AppError(422, "INVALID_COORDINATES", "send latitude and longitude together")
+    cam = Camera(name=body.name.strip(), source_type=body.source_type, source_uri=uri, location_id=location_id,
+                 detection_enabled=body.detection_enabled,
+                 hazard_types=",".join(h.value for h in body.hazard_types) if body.hazard_types else None)
     db.add(cam)
     try:
         db.flush()
@@ -95,7 +144,71 @@ def create_camera(body: CameraCreate, db: Session = Depends(get_db), settings: S
     AuditAgent(db).record("CAMERA_CREATED", "cameras", f"camera '{cam.name}' ({cam.source_type.value} "
                           f"{mask_credentials(uri)})", user_id=user.id, entity_type="camera", entity_id=cam.id)
     db.commit()
+    hub.publish("camera.updated", camera_id=cam.id)
     return _out(_get_camera(db, cam.id), jobs, db, settings)
+
+
+@router.post("/cameras/test", tags=["cameras"], summary="Test a camera source before saving it")
+def test_new_source(body: CameraTest, settings: Settings = Depends(get_app_settings),
+                    user: User = Depends(require_role(UserRole.ADMIN))) -> dict:
+    uri = _validated_uri(settings, body.source_type, body.source_uri)
+    return _probe(settings, body.source_type, uri)
+
+
+@router.post("/cameras/{camera_id}/test", summary="Test the saved camera's connection")
+def test_camera(camera_id: int, db: Session = Depends(get_db), settings: Settings = Depends(get_app_settings),
+                jobs: DetectionJobManager = Depends(get_job_manager),
+                _: User = Depends(require_role(UserRole.OPERATOR))) -> dict:
+    """Opens the source, reads one frame and closes it again. The stored URL never appears in the answer."""
+    cam = _get_camera(db, camera_id)
+    job = jobs.active_for_camera(camera_id)
+    if job is not None and cam.source_type != SourceType.FILE:
+        status_now = stream_status(cam, job, job)
+        return {"ok": status_now == "LIVE", "status": status_now, "checked_at": datetime.now(timezone.utc),
+                "message": "Monitoring is running; status taken from the active stream (no second connection opened)."}
+    uri = cam.source_uri
+    if cam.source_type == SourceType.FILE:
+        try:
+            uri = str(safe_path_within(settings.sample_video_path, cam.source_uri))
+        except SourceValidationError as exc:
+            return {"ok": False, "status": "ERROR", "message": str(exc), "checked_at": datetime.now(timezone.utc)}
+    return _probe(settings, cam.source_type, uri)
+
+
+def _probe(settings: Settings, source_type: SourceType, uri: str) -> dict:
+    """Connection test: open, decode one frame, release. Reports honest status; never returns the raw URI."""
+    started = time.monotonic()
+    result: dict = {"checked_at": datetime.now(timezone.utc)}
+    try:
+        if source_type == SourceType.FILE:
+            path = safe_path_within(settings.sample_video_path, uri) if not Path(uri).is_absolute() else Path(uri)
+            src = VideoSource(source_type, str(path))
+        else:
+            src = VideoSource(source_type, resolve_source_uri(uri), open_timeout_ms=4000)
+        with src:
+            result.update(ok=True, status="DEMO" if source_type == SourceType.FILE else "LIVE",
+                          width=src.width, height=src.height, fps=round(src.fps, 1),
+                          message=("Prerecorded file opened; it is demo footage, not a live camera."
+                                   if source_type == SourceType.FILE else "Connected and a frame was decoded."))
+    except VideoSourceError as exc:
+        result.update(ok=False, status="OFFLINE" if exc.code in ("CAMERA_UNAVAILABLE", "STREAM_LOST") else "ERROR",
+                      code=exc.code, message=exc.message)
+    except (SourceValidationError, ValueError) as exc:
+        result.update(ok=False, status="ERROR", message=str(exc))
+    result["latency_ms"] = round((time.monotonic() - started) * 1000)
+    return result
+
+
+def _new_location(db: Session, camera_name: str, lat: float, lon: float, address: str | None) -> Location:
+    base, n = f"{camera_name} site", 1
+    name = base
+    while db.scalar(select(Location.id).where(Location.name == name)) is not None:
+        n += 1
+        name = f"{base} {n}"
+    loc = Location(name=name, address=(address or "").strip() or None, latitude=lat, longitude=lon)
+    db.add(loc)
+    db.flush()
+    return loc
 
 
 @router.get("/cameras/{camera_id}", response_model=CameraOut)
@@ -143,6 +256,26 @@ def update_camera(camera_id: int, body: CameraUpdate, db: Session = Depends(get_
         cam.name = data["name"].strip()
     if data.get("status"):
         cam.status = data["status"]
+    if "hazard_types" in data:
+        cam.hazard_types = ",".join(h.value if hasattr(h, "value") else h for h in data["hazard_types"]) \
+            if data["hazard_types"] else None
+    if "detection_enabled" in data and data["detection_enabled"] is not None:
+        cam.detection_enabled = data["detection_enabled"]
+        job = jobs.active_for_camera(camera_id)
+        if not cam.detection_enabled and job is not None:
+            jobs.stop(job.id)
+    if "latitude" in data or "longitude" in data:
+        lat, lon = data.get("latitude"), data.get("longitude")
+        if lat is None or lon is None:
+            raise AppError(422, "INVALID_COORDINATES", "send latitude and longitude together (both numbers)")
+        shared = cam.location_id is not None and db.scalar(
+            select(func.count(Camera.id)).where(Camera.location_id == cam.location_id, Camera.id != cam.id))
+        if cam.location is not None and not shared and "location_id" not in data:
+            cam.location.latitude, cam.location.longitude = lat, lon
+            if data.get("address") is not None:
+                cam.location.address = data["address"].strip() or None
+        elif "location_id" not in data:
+            cam.location_id = _new_location(db, cam.name, lat, lon, data.get("address")).id
     try:
         db.flush()
     except IntegrityError:
@@ -152,6 +285,7 @@ def update_camera(camera_id: int, body: CameraUpdate, db: Session = Depends(get_
                           user_id=user.id, entity_type="camera", entity_id=camera_id)
     db.commit()
     db.refresh(cam)
+    hub.publish("camera.updated", camera_id=camera_id)
     return _out(_get_camera(db, camera_id), jobs, db, settings)
 
 
@@ -166,6 +300,7 @@ def delete_camera(camera_id: int, db: Session = Depends(get_db), jobs: Detection
     AuditAgent(db).record("CAMERA_DELETED", "cameras", f"camera '{name}' deleted", user_id=user.id,
                           entity_type="camera", entity_id=camera_id)
     db.commit()
+    hub.publish("camera.updated", camera_id=camera_id, deleted=True)
     return Response(status_code=204)
 
 
