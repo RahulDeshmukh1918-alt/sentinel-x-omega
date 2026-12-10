@@ -112,6 +112,14 @@ _ADDED_COLUMNS = {
     },
     "incidents": {
         "resolved_at": "DATETIME",
+        "verification_status": "VARCHAR(20) NOT NULL DEFAULT 'UNVERIFIED'",
+        "risk_reasons": "JSON",
+        "involved_object_ids": "JSON",
+        "detection_method": "VARCHAR(200)",
+    },
+    "detections": {
+        "tracker_id": "INTEGER",
+        "meta": "JSON",
     },
 }
 

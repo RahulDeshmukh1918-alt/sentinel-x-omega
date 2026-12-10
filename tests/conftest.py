@@ -40,6 +40,9 @@ def make_settings(tmp_path: Path, sample_dir: Path, **overrides) -> Settings:
         "DATABASE_URL": f"sqlite:///{(tmp_path / 'test.db').as_posix()}",
         "SAMPLE_VIDEO_DIR": str(sample_dir),
         "UPLOAD_DIR": str(tmp_path / "uploads"),
+        # never write evidence into the real data/ folders
+        "EVIDENCE_DIR": str(tmp_path / "evidence"),
+        "INCIDENTS_DIR": str(tmp_path / "incidents"),
         "HLS_DIR": str(tmp_path / "hls"),
         "SERVE_FRONTEND": "false",
         "LOG_LEVEL": "WARNING",

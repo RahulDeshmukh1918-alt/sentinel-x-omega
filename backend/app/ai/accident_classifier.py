@@ -77,6 +77,10 @@ class AccidentCropClassifier:
             from tensorflow.keras.applications.densenet import DenseNet201, preprocess_input
         except ImportError as exc:
             raise ClassifierUnavailable("tensorflow is not installed (pip install -r requirements-accident.txt)") from exc
+        try:   # the classifier is a small CPU workload; keeping TensorFlow off the GPU leaves it to the PyTorch YOLO models
+            tf.config.set_visible_devices([], "GPU")
+        except (RuntimeError, ValueError):
+            pass    # devices were already initialised by something else in this process: nothing to do
         self._tf = tf
         self._preprocess = preprocess_input
         self._features = DenseNet201(weights=str(densenet_path), include_top=False, pooling="avg")

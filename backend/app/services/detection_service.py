@@ -6,6 +6,7 @@ always releases them, whether it completes, is stopped, or fails.
 """
 from __future__ import annotations
 
+import dataclasses
 import logging
 import os
 import threading
@@ -30,9 +31,12 @@ from backend.app.models.base import utcnow
 from backend.app.services.audit_service import AuditAgent
 from backend.app.services.events import hub
 from backend.app.services.incident_workflow import _WRITE_LOCK, DatabaseIncidentSink
-from backend.app.services.pipeline import HazardPipeline, PipelineConfig, PipelineStats, SourceContext
+from backend.app.services.pipeline import HazardPipeline, PipelineConfig, PipelineStats, RenderOptions, SourceContext
 from backend.app.services.response_service import ResponseRecommendationAgent
 from backend.app.services.risk_service import RiskAssessmentAgent, RiskConfig
+from backend.app.services.vision_persistence import VisionIncidentSink
+from backend.app.vision.evidence import ClipRecorder, EvidenceStore
+from backend.app.vision.scoring import VisionRiskConfig, VisionRiskScorer
 
 logger = logging.getLogger(__name__)
 
@@ -65,6 +69,11 @@ class DetectorProvider:
         with self._lock:
             if self._info is None:
                 s = self.settings
+                if s.detector_mode == "vision":
+                    from backend.app.vision.engine import build_vision_detector   # torch/ultralytics load lazily
+                    self._detector, self._info = build_vision_detector(s)
+                    logger.info("detector resolved: %s (%s)", self._info.status.value, self._info.message)
+                    return self._detector, self._info
                 classifier, clf_status = None, None
                 demo_path = s.detector_mode == "demo" or (s.detector_mode == "auto" and not s.weights_path.is_file())
                 if demo_path:  # only the demo detectors use it; a trained model replaces them
@@ -111,6 +120,10 @@ class DetectionJob:
     evidence_saved: set = field(default_factory=set, repr=False)
     stop_event: threading.Event = field(default_factory=threading.Event, repr=False)
     snapshot_jpeg: bytes | None = field(default=None, repr=False)
+    snapshot_seq: int = 0                       # increments with every new snapshot (the MJPEG stream waits on it)
+    is_vision: bool = False
+    render: RenderOptions = field(default_factory=RenderOptions)
+    analysis: dict | None = field(default=None, repr=False)   # latest tracks / counts / fps (vision engine)
     thread: threading.Thread | None = field(default=None, repr=False)
 
     @property
@@ -135,6 +148,10 @@ class DetectionJob:
             "current_clip": self.current_clip,
             "last_frame_at": self.last_frame_at, "reconnecting": self.reconnecting,
             "reconnect_attempts": self.reconnect_attempts,
+            "is_vision": self.is_vision,
+            "fps": (self.analysis or {}).get("fps"), "counts": (self.analysis or {}).get("counts"),
+            "render": {"show_trails": self.render.show_trails, "show_confidence": self.render.show_confidence,
+                       "highlight_id": self.render.highlight_id},
         }
 
 
@@ -193,7 +210,8 @@ class DetectionJobManager:
                                delete_source_after=delete_source_after,
                                hazards=sorted(h.value for h in hazards) if hazards else None,
                                location_id=location_id, confirm_collisions=confirm_collisions,
-                               accident_classifier_used=confirm_collisions and detector.confirms_collisions)
+                               accident_classifier_used=confirm_collisions and detector.confirms_collisions,
+                               is_vision=bool(getattr(detector, "is_vision", False)))
             self._jobs[job.id] = job
             self._trim_history()
         job.thread = threading.Thread(target=self._run, args=(job, detector), name=f"detect-{job.id}", daemon=True)
@@ -233,15 +251,26 @@ class DetectionJobManager:
                        if detector.confirms_collisions and not job.confirm_collisions else ""),
                     camera_id=job.camera_id)
 
+        vision = bool(getattr(detector, "is_vision", False))
+        cfg = PipelineConfig.from_settings(s)
+        if vision:   # tracking needs a short stride; the generic FRAME_STRIDE is tuned for the demo heuristics
+            cfg = dataclasses.replace(cfg, frame_stride=s.vision_frame_stride)
         pipeline = HazardPipeline(detector, RiskAssessmentAgent(RiskConfig.from_settings(s)),
-                                  ResponseRecommendationAgent(), PipelineConfig.from_settings(s))
-        sink = DatabaseIncidentSink(session_factory, s.incident_dedup_window_seconds)
+                                  ResponseRecommendationAgent(), cfg,
+                                  vision_scorer=VisionRiskScorer(VisionRiskConfig.from_settings(s)) if vision else None)
+        if vision:
+            store = EvidenceStore(s.incidents_path)
+            sink = VisionIncidentSink(session_factory, s.incident_dedup_window_seconds, store, detector.name)
+        else:
+            sink = DatabaseIncidentSink(session_factory, s.incident_dedup_window_seconds)
         ctx = SourceContext(camera_id=job.camera_id, source_label=job.source_label, job_id=job.id,
-                            location_id=job.location_id)
+                            location_id=job.location_id, render=job.render)
+        if vision and s.clips_enabled:
+            ctx.recorder = ClipRecorder(s.clip_pre_seconds, s.clip_post_seconds)
 
         pace = s.file_playback_realtime and job.source_type == SourceType.FILE
         clock = {"t0": None}
-        pulse = {"seen": 0.0, "event": 0.0}
+        pulse = {"seen": 0.0, "event": 0.0, "tracks": 0.0}
 
         def on_progress(stats: PipelineStats, kept, frame_index: int, time_s: float) -> None:
             job.frames_processed, job.frames_read, job.video_time_s = stats.frames_processed, stats.frames_read, time_s
@@ -256,6 +285,12 @@ class DetectionJobManager:
             elif now_wall - pulse["seen"] >= 5.0 and job.camera_id is not None:
                 pulse["seen"] = now_wall
                 self._touch_camera(session_factory, job.camera_id)
+            if ctx.analysis is not None:
+                job.analysis = ctx.analysis
+                if now_wall - pulse["tracks"] >= 0.5:
+                    pulse["tracks"] = now_wall
+                    hub.publish("vision.tracks", job_id=job.id, camera_id=job.camera_id, fps=ctx.analysis["fps"],
+                                counts=ctx.analysis["counts"], tracks=ctx.analysis["tracks"][:40], video_time_s=time_s)
             if kept and now_wall - pulse["event"] >= 1.0 and job.camera_id is not None:
                 pulse["event"] = now_wall
                 top = max(kept, key=lambda d: d.confidence)
@@ -278,6 +313,7 @@ class DetectionJobManager:
             ok, buf = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, 70])
             if ok:
                 job.snapshot_jpeg = buf.tobytes()
+                job.snapshot_seq += 1
                 # on_progress has just recorded any incident confirmed on this frame, and a frame with
                 # detections always produces a snapshot, so this is the confirming (annotated) frame.
                 for incident_id in job.incident_ids:
@@ -298,7 +334,7 @@ class DetectionJobManager:
                     job.total_frames = source.frame_count
                     self._camera_online(session_factory, job)
                     stats = pipeline.run(source, sink, ctx, stop_event=job.stop_event, on_progress=on_progress,
-                                         on_snapshot=on_snapshot, snapshot_every=s.snapshot_every_n_processed,
+                                         on_snapshot=on_snapshot, snapshot_every=1 if vision else s.snapshot_every_n_processed,
                                          hazards={HazardType(h) for h in job.hazards} if job.hazards else None,
                                          confirm_collisions=job.confirm_collisions)
                     break

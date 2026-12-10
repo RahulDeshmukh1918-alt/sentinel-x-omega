@@ -22,6 +22,8 @@ class Detection(Base):
     bbox: Mapped[list] = mapped_column(JSON, nullable=False)  # [x1, y1, x2, y2] in original-frame pixels
     frame_number: Mapped[int] = mapped_column(Integer, nullable=False)
     video_time_s: Mapped[float | None] = mapped_column(Float)
+    tracker_id: Mapped[int | None] = mapped_column(Integer)     # ByteTrack id of the object (vision engine)
+    meta: Mapped[dict | None] = mapped_column(JSON)            # evidence / region info of this detection
     is_demo: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
 

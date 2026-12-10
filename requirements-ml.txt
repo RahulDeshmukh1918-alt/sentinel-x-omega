@@ -2,3 +2,8 @@
 # For a CUDA GPU, install the matching torch build first: https://pytorch.org/get-started/locally/
 -r requirements.txt
 ultralytics>=8.2
+# CCTV vision engine (DETECTOR_MODE=vision): YOLO + ByteTrack. `ultralytics` pulls torch, numpy, scipy; `lap` is the
+# ByteTrack assignment solver, `psutil` reports RAM on the dashboard. Weights: python -m scripts.setup.fetch_vision_models
+lap>=0.5
+scipy>=1.10
+psutil>=5.9

@@ -60,6 +60,7 @@ class DetectionSample:
     bbox: tuple[float, float, float, float]
     raw_label: str
     is_demo: bool
+    meta: dict | None = None
 
 
 @dataclass
@@ -174,7 +175,7 @@ class TemporalValidator:
         track.last_frame = frame_index
         track.last_time_s = time_s
         track.is_demo = track.is_demo or det.is_demo
-        sample = DetectionSample(frame_index, time_s, det.confidence, det.bbox, det.raw_label, det.is_demo)
+        sample = DetectionSample(frame_index, time_s, det.confidence, det.bbox, det.raw_label, det.is_demo, det.meta)
         if det.confidence > track.max_confidence:
             track.max_confidence = det.confidence
             track.best = sample

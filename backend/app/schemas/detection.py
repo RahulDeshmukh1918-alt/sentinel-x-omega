@@ -47,6 +47,10 @@ class JobOut(BaseModel):
     last_frame_at: UTCDateTime | None = None
     reconnecting: bool = False
     reconnect_attempts: int = 0
+    is_vision: bool = False
+    fps: float | None = None            # analysis frames per second (vision engine)
+    counts: dict[str, Any] | None = None
+    render: dict[str, Any] | None = None
 
 
 class DetectionStatusOut(BaseModel):

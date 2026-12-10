@@ -4,7 +4,9 @@ import { INCIDENT_HEAD, bindRowLinks, incidentRows } from "./overview.js";
 
 export async function render(root) {
   const cams = await api.cameras().catch(() => []);
-  const filters = { hazard_type: "", severity: "", status: "", camera_id: "", date_from: "", date_to: "", active_only: false, page: 1, page_size: 25 };
+  const locs = await api.locations().catch(() => []);
+  const filters = { hazard_type: "", severity: "", status: "", camera_id: "", date_from: "", date_to: "", search: "", location_id: "",
+    verification_status: "", sort: "newest", active_only: false, page: 1, page_size: 25 };
 
   mount(root, html`<section class="card"><div class="card-head"><h2>Incidents</h2><div class="spacer"></div>
       ${session.hasRole("OPERATOR") ? html`<button class="btn" id="report">Report incident manually</button>` : ""}</div>
@@ -15,6 +17,10 @@ export async function render(root) {
       <div class="field"><label for="f-cam">Camera</label><select id="f-cam" name="camera_id"><option value="">All cameras</option>${cams.map((c) => html`<option value="${c.id}">${c.code || ""} ${c.name}</option>`)}</select></div>
       <div class="field"><label for="f-from">From</label><input id="f-from" type="date" name="date_from"></div>
       <div class="field"><label for="f-to">To</label><input id="f-to" type="date" name="date_to"></div>
+      <div class="field"><label for="f-q">Incident ID</label><input id="f-q" name="search" placeholder="42 or INC-00000042" maxlength="20" style="width:130px"></div>
+      <div class="field"><label for="f-loc">Location</label><select id="f-loc" name="location_id"><option value="">All locations</option>${locs.map((l) => html`<option value="${l.id}">${l.name}</option>`)}</select></div>
+      <div class="field"><label for="f-v">Verification</label><select id="f-v" name="verification_status"><option value="">Any</option><option value="UNVERIFIED">Unverified</option><option value="VERIFIED">Verified</option><option value="FALSE_POSITIVE">False positive</option></select></div>
+      <div class="field"><label for="f-sort">Sort</label><select id="f-sort" name="sort"><option value="newest">Newest first</option><option value="oldest">Oldest first</option></select></div>
       <label class="check"><input type="checkbox" name="active_only"> Active only</label>
       <button class="btn primary" type="submit">Apply</button><button class="btn ghost" type="reset">Reset</button>
     </form></div>
@@ -37,7 +43,7 @@ export async function render(root) {
   form.addEventListener("submit", (e) => {
     e.preventDefault();
     const f = new FormData(form);
-    Object.assign(filters, Object.fromEntries(["hazard_type", "severity", "status", "camera_id", "date_from", "date_to"].map((k) => [k, f.get(k) || ""])));
+    Object.assign(filters, Object.fromEntries(["hazard_type", "severity", "status", "camera_id", "date_from", "date_to", "search", "location_id", "verification_status", "sort"].map((k) => [k, f.get(k) || ""])));
     filters.active_only = f.get("active_only") === "on";
     filters.page = 1;
     load().catch(errorToast);
