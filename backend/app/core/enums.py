@@ -113,3 +113,18 @@ class ModelStatus(str, Enum):
     READY = "READY"                              # trained model loaded and verified
     DEMO_MODE = "DEMO_MODE"                      # labelled heuristic detector in use
     MODEL_NOT_AVAILABLE = "MODEL_NOT_AVAILABLE"  # no usable model; detection disabled
+
+
+class VerificationStatus(str, Enum):
+    """Operator verdict on an AI-generated incident (independent of the workflow status)."""
+    UNVERIFIED = "UNVERIFIED"
+    VERIFIED = "VERIFIED"
+    FALSE_POSITIVE = "FALSE_POSITIVE"
+
+
+class OperatorActionType(str, Enum):
+    VERIFY = "VERIFY"
+    FALSE_POSITIVE = "FALSE_POSITIVE"
+    RESOLVE = "RESOLVE"
+    REOPEN = "REOPEN"
+    NOTE = "NOTE"

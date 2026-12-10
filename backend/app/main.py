@@ -61,6 +61,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         settings.upload_path.mkdir(parents=True, exist_ok=True)
         logger.info("%s %s started (detector mode: %s)", settings.app_name, settings.app_version,
                     settings.detector_mode)
+        if settings.evidence_retention_days:      # opt-in: only evidence files, never database rows
+            from backend.app.vision.evidence import EvidenceStore
+            removed = EvidenceStore(settings.incidents_path).purge_older_than(settings.evidence_retention_days)
+            logger.info("evidence retention: removed %d incident folder(s) older than %d days",
+                        removed, settings.evidence_retention_days)
         # Build the detector now (TensorFlow + the accident classifier can take several seconds) instead
         # of inside the first dashboard request after a restart. Requests that arrive earlier still wait
         # for the same build (the provider is locked), they never see a half-built detector.

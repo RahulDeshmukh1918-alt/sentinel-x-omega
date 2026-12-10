@@ -28,6 +28,8 @@ from backend.app.ai.video_source import VideoSource
 from backend.app.core.enums import HazardType, Severity
 from backend.app.services.response_service import ResponseRecommendation, ResponseRecommendationAgent
 from backend.app.services.risk_service import RiskAssessment, RiskAssessmentAgent
+from backend.app.vision.annotator import annotate
+from backend.app.vision.scoring import VisionRiskScorer
 
 SEVERITY_BGR = {
     Severity.CRITICAL: (40, 40, 230),
@@ -67,12 +69,28 @@ class PipelineConfig:
 
 
 @dataclass
+class RenderOptions:
+    """Display toggles of the annotated video; the dashboard changes them while a job runs."""
+    show_trails: bool = True
+    show_confidence: bool = True
+    highlight_id: int | None = None
+
+
+@dataclass
 class SourceContext:
     camera_id: int | None
     source_label: str
     job_id: str | None = None
     is_demo_detector: bool = False
     location_id: int | None = None  # where to place incidents when there is no camera (uploads)
+    # --- vision engine only: what the frame being processed looks like, for evidence capture ------------------
+    frame: np.ndarray | None = field(default=None, repr=False)        # original frame
+    annotated: np.ndarray | None = field(default=None, repr=False)    # same frame with boxes / ids / trails
+    analysis: dict | None = field(default=None, repr=False)           # {"tracks": [...], counts, fps}
+    frame_index: int = 0
+    time_s: float = 0.0
+    recorder: object | None = field(default=None, repr=False)         # vision.evidence.ClipRecorder
+    render: "RenderOptions | None" = field(default=None, repr=False)
 
 
 @dataclass
@@ -181,7 +199,9 @@ class HazardPipeline:
     """Orchestrates the agents for one video source."""
 
     def __init__(self, detector: BaseDetector, risk_agent: RiskAssessmentAgent,
-                 response_agent: ResponseRecommendationAgent, config: PipelineConfig):
+                 response_agent: ResponseRecommendationAgent, config: PipelineConfig,
+                 vision_scorer: VisionRiskScorer | None = None):
+        self.vision_scorer = vision_scorer
         self.detector = detector
         self.risk_agent = risk_agent
         self.response_agent = response_agent
@@ -221,8 +241,26 @@ class HazardPipeline:
                 track_last_hits.clear()
                 detector = self.detector.for_stream(confirm_collisions=confirm_collisions)
             pre = preprocess(frame, cfg.max_frame_width)
+            vision = getattr(detector, "is_vision", False)
+            if vision:
+                detector.set_clock(frame_index, time_s)
             raw = scale_detections(detector.detect(pre.image), pre.scale)
-            kept = filter_detections(raw, cfg.thresholds, cfg.default_threshold, supported)
+            if getattr(detector, "applies_own_thresholds", False):   # the vision engine applied its per-class thresholds
+                kept = [d for d in raw if d.hazard_type in supported]
+            else:
+                kept = filter_detections(raw, cfg.thresholds, cfg.default_threshold, supported)
+            annotated = None
+            if vision and detector.frame_state is not None:
+                opts = ctx.render or RenderOptions()
+                annotated = annotate(frame, detector.frame_state.scaled(1.0 / pre.scale), show_trails=opts.show_trails,
+                                     show_conf=opts.show_confidence, highlight_id=opts.highlight_id,
+                                     footer="AI observation - requires human verification")
+                ctx.frame, ctx.annotated, ctx.frame_index, ctx.time_s = frame, annotated, frame_index, time_s
+                latest = detector.latest
+                ctx.analysis = {"tracks": latest.vehicle_tracks + latest.region_tracks, "counts": latest.counts,
+                                "fps": detector.frame_state.fps}
+                if ctx.recorder is not None:
+                    ctx.recorder.feed(time_s, annotated)
             stats.frames_read = frame_index + 1
             stats.frames_processed += 1
             stats.raw_detections += len(raw)
@@ -235,16 +273,22 @@ class HazardPipeline:
             if on_progress is not None:
                 on_progress(stats, kept, frame_index, time_s)
             if on_snapshot is not None and (stats.frames_processed % snapshot_every == 0 or kept):
-                on_snapshot(annotate_frame(frame, kept, detector.is_demo))
+                on_snapshot(annotated if annotated is not None else annotate_frame(frame, kept, detector.is_demo))
 
         for event in validator.flush():
             self._handle(event, sink, ctx, stats, track_incident, track_last_hits)
+        if ctx.recorder is not None:
+            ctx.recorder.flush()
         stats.finished_at = datetime.now(timezone.utc)
         return stats
 
     def _handle(self, event: TrackEvent, sink: IncidentSink, ctx: SourceContext, stats: PipelineStats,
                 track_incident: dict[int, int], track_last_hits: dict[int, int]) -> None:
-        risk = self.risk_agent.assess(event.hazard_type, event.mean_confidence, event.total_hits)
+        if self.vision_scorer is not None and event.samples and event.samples[0].meta is not None:
+            risk = self.vision_scorer.assess(event.hazard_type, event.mean_confidence, event.total_hits,
+                                             metas=[s.meta for s in event.samples])
+        else:
+            risk = self.risk_agent.assess(event.hazard_type, event.mean_confidence, event.total_hits)
         if event.kind == EventKind.CONFIRMED:
             recs = self.response_agent.recommend(event.hazard_type, risk.severity)
             incident_id = sink.on_confirmed(ctx, event, risk, recs)

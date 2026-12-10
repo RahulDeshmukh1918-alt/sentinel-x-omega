@@ -141,6 +141,21 @@ export const api = {
     if (locationId) fd.append("location_id", locationId);
     return request("POST", "/detection/analyze", { form: fd });
   },
+  // --- computer-vision engine
+  visionStatus: () => request("GET", "/vision/status"),
+  visionWebcams: () => request("GET", "/vision/webcams"),
+  visionState: (jobId) => request("GET", `/vision/jobs/${jobId}/state`),
+  visionRender: (jobId, data) => request("PATCH", `/vision/jobs/${jobId}/render`, { body: data }),
+  /** MJPEG of annotated frames for an <img> tag (headers cannot be sent, so the token is a query parameter). */
+  visionStreamSrc: (jobId, maxFps = 10) => `${apiBase()}/api/v1/vision/jobs/${jobId}/stream?max_fps=${maxFps}&access_token=${encodeURIComponent(session.token || "")}`,
+  dashboardStats: () => request("GET", "/dashboard/stats"),
+  trackedObjects: (query) => request("GET", "/objects/tracked", { query }),
+  mapIncidents: (includeClosed = false) => request("GET", "/map/incidents", { query: { include_closed: includeClosed ? "true" : "" } }),
+  evidenceFiles: (id) => request("GET", `/incidents/${id}/evidence/files`),
+  /** URL of one evidence file (<img>/<video> src): kind = original | annotated | clip | metadata. */
+  evidenceFileSrc: (id, kind) => `${apiBase()}/api/v1/incidents/${id}/evidence/${kind}?access_token=${encodeURIComponent(session.token || "")}`,
+  operatorAction: (id, action, notes) => request("POST", `/incidents/${id}/operator-actions`, { body: { action, notes: notes || null } }),
+  operatorActions: (id) => request("GET", `/incidents/${id}/operator-actions`),
   evidenceUrl: async (incidentId) => {
     const res = await request("GET", `/incidents/${incidentId}/evidence`, { raw: true });
     return URL.createObjectURL(await res.blob());

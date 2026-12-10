@@ -8,6 +8,7 @@ from backend.app.models.location import Location
 from backend.app.models.response_action import ResponseAction
 from backend.app.models.system_log import SystemLog
 from backend.app.models.user import User
+from backend.app.models.vision import IncidentEvidence, OperatorAction, TrackedObject
 
 __all__ = [
     "Alert",
@@ -15,8 +16,11 @@ __all__ = [
     "Camera",
     "Detection",
     "Incident",
+    "IncidentEvidence",
     "Location",
+    "OperatorAction",
     "ResponseAction",
     "SystemLog",
+    "TrackedObject",
     "User",
 ]

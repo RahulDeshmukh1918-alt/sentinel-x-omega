@@ -8,6 +8,7 @@ import { link, onEvents, startRealtime, stopRealtime } from "./realtime.js";
 // Sidebar: MONITOR / MANAGE / SYSTEM groups. `nav` is the sidebar label, `title` the page heading.
 const ROUTES = [
   { path: "overview", title: "Overview", heading: "Situation overview", module: "../pages/overview.js", group: "Monitor", icon: "overview" },
+  { path: "vision", title: "CCTV Vision", nav: "CCTV vision (AI)", heading: "Computer Vision CCTV Monitoring", module: "../pages/vision.js", icon: "monitoring" },
   { path: "monitoring", title: "Live Monitoring", nav: "Live monitoring", module: "../pages/monitoring.js", icon: "monitoring" },
   { path: "incidents", title: "Incidents", nav: "Incident management", module: "../pages/incidents.js", count: "incidents", icon: "incidents" },
   { path: "alerts", title: "Alerts", nav: "Alert history", module: "../pages/alerts.js", count: "alerts", icon: "alerts" },
@@ -203,6 +204,7 @@ function renderStatus(health, summary) {
     const m = summary.model;
     if (!m.detection_enabled) det = html`<span class="pill bad" title="${m.message}">AI detection unavailable</span>`;
     else if (m.model_status === "DEMO_MODE") det = html`<span class="pill demo" title="${m.message}">Detector: demo heuristic</span>`;
+    else if (m.model_status === "READY" && m.mode === "vision") det = html`<span class="pill info" title="${m.message}">Detector: YOLO + tracking (accidents rule-based)</span>`;
     else if (m.model_status === "READY") det = html`<span class="pill info" title="${m.message}">Detector: trained model</span>`;
   } else if (!health) det = html`<span class="pill demo" title="Simulated: the backend could not be asked">DEMO DATA · simulated live feed</span>`;
   pills.innerHTML = String(html`${sys}${det}`);
@@ -210,7 +212,7 @@ function renderStatus(health, summary) {
   if (box) {
     const st = summary ? summary.model.model_status : "DEMO_MODE";
     box.innerHTML = String(st === "READY"
-      ? html`<div class="mode-box ok"><b>Model ready</b>Trained model loaded. Recommendation only. Nothing is sent to emergency services.</div>`
+      ? html`<div class="mode-box ok"><b>Model ready</b>${summary && summary.model.mode === "vision" ? "YOLO vehicle / fire / smoke models loaded; accident detection is a rule-based candidate engine." : "Trained model loaded."} Recommendation only. Nothing is sent to emergency services.</div>`
       : st === "DEMO_MODE"
         ? html`<div class="mode-box"><b>DEMO MODE</b>Illustrative data and demo detectors on synthetic clips. Recommendation only. Nothing is sent to emergency services.</div>`
         : html`<div class="mode-box bad"><b>Detection off</b>No usable model is configured.</div>`);

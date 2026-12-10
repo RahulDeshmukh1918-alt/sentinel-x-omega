@@ -63,3 +63,6 @@ ml/evaluation/results/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Vision evidence (frames, clips, metadata of detected incidents)
+data/incidents/

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import DateTime, Float, ForeignKey, Index, Integer, String, Text
+from sqlalchemy import JSON, DateTime, Float, ForeignKey, Index, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from backend.app.core.enums import HazardType, IncidentSource, IncidentStatus, Severity
@@ -36,6 +36,12 @@ class Incident(TimestampMixin, Base):
     # when an operator resolved / dismissed the incident (cleared on re-open); drives resolution-time analytics
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     frames_observed: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # Operator verdict on the AI observation, why it scored what it did, who was involved, and how it was detected.
+    verification_status: Mapped[str] = mapped_column(String(20), nullable=False, default="UNVERIFIED",
+                                                     server_default="UNVERIFIED", index=True)
+    risk_reasons: Mapped[list | None] = mapped_column(JSON)
+    involved_object_ids: Mapped[list | None] = mapped_column(JSON)     # [{"tracker_id": 3, "class": "car"}, ...]
+    detection_method: Mapped[str | None] = mapped_column(String(200))
 
     camera = relationship("Camera", back_populates="incidents")
     location = relationship("Location")
@@ -46,3 +52,9 @@ class Incident(TimestampMixin, Base):
     response_actions = relationship(
         "ResponseAction", back_populates="incident", cascade="all, delete-orphan", order_by="ResponseAction.id"
     )
+    tracked_objects = relationship("TrackedObject", back_populates="incident", cascade="all, delete-orphan",
+                                   order_by="TrackedObject.id")
+    evidence = relationship("IncidentEvidence", back_populates="incident", cascade="all, delete-orphan",
+                            order_by="IncidentEvidence.id")
+    operator_actions = relationship("OperatorAction", back_populates="incident", cascade="all, delete-orphan",
+                                    order_by="OperatorAction.id")

@@ -103,7 +103,7 @@ class Settings(BaseModel):
     access_token_expire_minutes: int = Field(default=60, ge=5, le=24 * 60)
 
     # --- detection model ---------------------------------------------------
-    detector_mode: Literal["auto", "yolo", "demo"] = "auto"
+    detector_mode: Literal["auto", "yolo", "demo", "vision"] = "auto"
     model_weights_path: str = "ml/models/hazard_yolo.pt"
     # Team accident classifier (second stage for demo road-accident candidates); see accident_classifier.py.
     accident_classifier: Literal["auto", "off"] = "auto"   # auto = use it when tensorflow + both files exist
@@ -121,6 +121,46 @@ class Settings(BaseModel):
     model_class_map: dict[str, str] = Field(default_factory=lambda: dict(DEFAULT_CLASS_MAP))
     inference_device: str = "cpu"
     model_min_confidence: float = Field(default=0.10, ge=0.0, le=1.0)
+
+
+    # --- computer-vision engine (detector_mode=vision; see backend/app/vision) ---------------------------------
+    # Vehicle detection + ByteTrack tracking (COCO YOLO), trained fire/smoke YOLO and a rule-based accident
+    # candidate engine. Weights are local files only (scripts/setup/fetch_vision_models.py); nothing is downloaded at runtime.
+    vision_vehicle_weights: str = "ml/models/yolov8s.pt"
+    vision_fire_smoke_weights: str = "ml/models/fire_smoke_yolov8n.pt"
+    vision_device: str = "auto"                         # auto = CUDA when available, otherwise CPU; or "cpu" / "cuda:0"
+    vision_imgsz: int = Field(default=640, ge=160, le=1920)       # YOLO inference size
+    vision_frame_stride: int = Field(default=2, ge=1, le=60)      # analyse every Nth frame (tracking needs a small stride)
+    vision_max_fps: float = Field(default=0.0, ge=0.0)            # cap analysis rate for live sources (0 = no cap)
+    vehicle_confidence: float = Field(default=0.35, ge=0.01, le=1.0)   # minimum confidence of a displayed vehicle
+    fire_confidence: float = Field(default=0.35, ge=0.01, le=1.0)
+    smoke_confidence: float = Field(default=0.35, ge=0.01, le=1.0)
+    tracker_high_thresh: float = Field(default=0.30, ge=0.01, le=1.0)  # ByteTrack first-stage threshold
+    tracker_low_thresh: float = Field(default=0.10, ge=0.01, le=1.0)
+    tracker_new_thresh: float = Field(default=0.30, ge=0.01, le=1.0)
+    tracker_buffer_frames: int = Field(default=30, ge=1, le=600)       # lost tracks survive this many analysed frames
+    tracker_match_thresh: float = Field(default=0.8, ge=0.1, le=1.0)
+    track_trail_seconds: float = Field(default=3.0, ge=0.0, le=30.0)
+    # accident candidate engine (rule based: NOT a validated accident classifier)
+    accident_min_contact_iou: float = Field(default=0.04, ge=0.0, le=1.0)
+    accident_min_pre_speed: float = Field(default=0.04, ge=0.0)        # frame-widths per second a vehicle must have been moving
+    accident_min_closing: float = Field(default=0.03, ge=0.0)          # frame-widths the pair's centres must close in the second before contact
+    accident_decel_ratio: float = Field(default=0.40, ge=0.0, le=1.0)  # post-contact speed / pre-contact speed counted as a sudden stop
+    accident_turn_degrees: float = Field(default=40.0, ge=5.0, le=180.0)
+    accident_window_seconds: float = Field(default=2.5, ge=0.5, le=30.0)   # evidence is gathered this long after contact
+    accident_stationary_seconds: float = Field(default=1.0, ge=0.2, le=60.0)
+    accident_min_score: float = Field(default=0.55, ge=0.1, le=1.0)    # evidence score needed to report a candidate
+    accident_use_classifier_gate: bool = False   # True: the team DenseNet classifier must also confirm (see accident_classifier)
+    # vision risk scorer bands: LOW 0..low_max, MEDIUM ..medium_max, HIGH ..high_max, CRITICAL above (prototype categories)
+    vision_band_low_max: float = 34
+    vision_band_medium_max: float = 64
+    vision_band_high_max: float = 84
+    # evidence
+    incidents_dir: str = "data/incidents"             # data/incidents/YYYY/MM/DD/INC-XXXXXXXX/{original,annotated}.jpg, metadata.json
+    clip_pre_seconds: float = Field(default=4.0, ge=0.0, le=60.0)
+    clip_post_seconds: float = Field(default=4.0, ge=0.0, le=60.0)
+    clips_enabled: bool = True
+    evidence_retention_days: int = Field(default=0, ge=0)   # 0 = keep forever; otherwise purge_evidence() removes older files
 
     # --- frame processing -----------------------------------------------------
     frame_stride: int = Field(default=5, ge=1, le=120)
@@ -278,6 +318,18 @@ class Settings(BaseModel):
     @property
     def weights_path(self) -> Path:
         return self.resolve_path(self.model_weights_path)
+
+    @property
+    def incidents_path(self) -> Path:
+        return self.resolve_path(self.incidents_dir)
+
+    @property
+    def vehicle_weights_path(self) -> Path:
+        return self.resolve_path(self.vision_vehicle_weights)
+
+    @property
+    def fire_smoke_weights_path(self) -> Path:
+        return self.resolve_path(self.vision_fire_smoke_weights)
 
     @property
     def max_upload_bytes(self) -> int:

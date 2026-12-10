@@ -52,6 +52,9 @@ class IncidentFilters:
     active_only: bool = False
     date_from: datetime | None = None
     date_to: datetime | None = None
+    incident_id: int | None = None          # exact id search (INC-00000042 or 42)
+    verification_status: str | None = None
+    oldest_first: bool = False
 
 
 @dataclass
@@ -60,6 +63,16 @@ class RecordResult:
     created: bool
     escalated: bool
     previous_severity: Severity | None = None
+
+
+def _tracker_id(meta: dict | None) -> int | None:
+    """The tracker id that identifies a detection (fire/smoke region id, or the lowest involved vehicle id)."""
+    if not meta:
+        return None
+    if meta.get("track_id") is not None:
+        return int(meta["track_id"])
+    ids = meta.get("vehicle_ids") or []
+    return int(min(ids)) if ids else None
 
 
 class IncidentManagementAgent:
@@ -155,6 +168,7 @@ class IncidentManagementAgent:
                 raw_label=s.raw_label[:64], confidence=round(s.confidence, 4),
                 bbox=[round(v, 1) for v in s.bbox], frame_number=s.frame_index, video_time_s=s.time_s,
                 is_demo=s.is_demo, timestamp=now,
+                tracker_id=_tracker_id(s.meta), meta=s.meta,
             ))
 
     @staticmethod
@@ -255,7 +269,8 @@ class IncidentManagementAgent:
             q = (select(Incident).where(Incident.id == incident_id).options(
                 selectinload(Incident.detections), selectinload(Incident.alerts),
                 selectinload(Incident.response_actions), selectinload(Incident.camera),
-                selectinload(Incident.location)))
+                selectinload(Incident.location), selectinload(Incident.tracked_objects),
+                selectinload(Incident.evidence), selectinload(Incident.operator_actions)))
             incident = self.session.scalars(q).first()
         else:
             incident = self.session.get(Incident, incident_id)
@@ -278,6 +293,10 @@ class IncidentManagementAgent:
             q = q.where(Incident.camera_id == f.camera_id)
         if f.location_id is not None:
             q = q.where(Incident.location_id == f.location_id)
+        if f.incident_id is not None:
+            q = q.where(Incident.id == f.incident_id)
+        if f.verification_status is not None:
+            q = q.where(Incident.verification_status == f.verification_status)
         date_from, date_to = as_utc(f.date_from), as_utc(f.date_to)  # compare in UTC (DB stores UTC)
         if date_from is not None:
             q = q.where(Incident.detection_timestamp >= date_from)
@@ -288,7 +307,8 @@ class IncidentManagementAgent:
         total = self.session.scalar(select(func.count()).select_from(q.subquery())) or 0
         q = (q.options(selectinload(Incident.response_actions), selectinload(Incident.camera),
                        selectinload(Incident.location))
-             .order_by(Incident.detection_timestamp.desc(), Incident.id.desc()).offset(offset).limit(limit))
+             .order_by(*((Incident.detection_timestamp.asc(), Incident.id.asc()) if f.oldest_first
+                         else (Incident.detection_timestamp.desc(), Incident.id.desc()))).offset(offset).limit(limit))
         return list(self.session.scalars(q)), total
 
 

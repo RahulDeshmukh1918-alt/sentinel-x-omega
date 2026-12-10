@@ -364,6 +364,8 @@ Analytics · System Logs (audit trail) · Locations · Settings.
 If port 8000 is already used on your machine, start on another port, e.g.
 `uvicorn backend.app.main:app --port 8010`, and open http://localhost:8010/.
 
+> **Computer-vision CCTV engine** (YOLO + ByteTrack, evidence capture, operator verification): see [docs/vision.md](docs/vision.md).
+
 ## 12. API documentation
 
 Interactive docs: **http://localhost:8000/docs**. Reference with error codes, roles and

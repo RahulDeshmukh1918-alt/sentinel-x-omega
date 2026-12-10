@@ -73,6 +73,8 @@ class DetectionOut(ORMModel):
     frame_number: int
     video_time_s: float | None
     is_demo: bool
+    tracker_id: int | None = None
+    meta: dict | None = None
     timestamp: UTCDateTime
 
 
@@ -136,6 +138,11 @@ class IncidentOut(BaseModel):
     peak_confidence: float | None
     frames_observed: int
     resolved_at: UTCDateTime | None = None
+    verification_status: str = "UNVERIFIED"
+    risk_reasons: list[str] | None = None
+    involved_object_ids: list[dict] | None = None
+    detection_method: str | None = None
+    has_evidence: bool = False
     recommended_action: str | None
     recommended_department: str | None
     created_at: UTCDateTime
@@ -168,7 +175,9 @@ class IncidentOut(BaseModel):
             source_label=inc.source_label, description=inc.description,
             detection_timestamp=inc.detection_timestamp, last_detection_at=inc.last_detection_at,
             peak_confidence=inc.peak_confidence, frames_observed=inc.frames_observed,
-            resolved_at=inc.resolved_at,
+            resolved_at=inc.resolved_at, verification_status=inc.verification_status,
+            risk_reasons=inc.risk_reasons, involved_object_ids=inc.involved_object_ids,
+            detection_method=inc.detection_method, has_evidence=bool(inc.evidence),
             recommended_action=latest.recommended_action if latest else None,
             recommended_department=latest.recommended_department if latest else None,
             created_at=inc.created_at, updated_at=inc.updated_at,
@@ -180,3 +189,6 @@ class IncidentDetail(IncidentOut):
     alerts: list[AlertOut]
     response_actions: list[ResponseActionOut]
     history: list[AuditEntryOut]
+    tracked_objects: list[dict] = []
+    evidence: list[dict] = []
+    operator_actions: list[dict] = []

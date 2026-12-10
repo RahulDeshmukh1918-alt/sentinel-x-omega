@@ -79,8 +79,13 @@ class RiskAssessment:
     persistence_component: float
     severity_component: float
     weights: tuple[float, float, float]
+    # Vision scorer only: human-readable reasons for the score and its numeric parts (empty for the legacy formula).
+    reasons: tuple[str, ...] = ()
+    components: dict | None = None
 
     def explain(self) -> str:
+        if self.reasons:
+            return "; ".join(self.reasons)
         wc, wp, ws = self.weights
         return (
             f"risk={self.score:.1f} ({self.severity.value}) = 100 x ({wc:.2f}x{self.confidence_component:.2f} conf"

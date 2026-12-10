@@ -3,9 +3,41 @@
 import { api, session } from "../js/api.js";
 import { evidenceFor, handleDecisionClick, handleLifecycleClick, lifecycleButtons, recommendationList } from "../js/actions.js";
 import {
-  camCode, demoBadge, sourceName, errorToast, fmtPct, fmtTime, html, incId, label, mount, relTime, riskMeter, severityBadge,
+  camCode, demoBadge, modalForm, sourceName, errorToast, fmtPct, fmtTime, html, incId, label, mount, relTime, riskMeter, severityBadge,
   statusBadge, toast,
 } from "../js/dashboard.js";
+
+const VERIFY_LABEL = { UNVERIFIED: "Unverified (AI observation)", VERIFIED: "Verified by operator", FALSE_POSITIVE: "Marked false positive" };
+
+/** AI evidence and explanation of a vision-engine incident: original/annotated frames, clip, risk reasons, involved
+ *  objects and the operator's verification workflow. Shown only when the incident has any of it. */
+function visionSection(i, canOperate) {
+  const ev = (i.evidence && i.evidence[0]) || null;
+  if (!ev && !i.risk_reasons && !(i.tracked_objects || []).length) return "";
+  const objs = (i.tracked_objects || []);
+  return html`<section class="card"><div class="card-head"><h2>AI evidence &amp; explanation</h2><div class="spacer"></div>
+      <span class="badge ${i.verification_status === "VERIFIED" ? "ok" : i.verification_status === "FALSE_POSITIVE" ? "warn" : "outline"}">${VERIFY_LABEL[i.verification_status] || i.verification_status}</span></div>
+    <div class="card-body">
+      <div class="banner info"><div>AI-generated observation. It is not confirmed fact; a human must verify it. No emergency service has been contacted.${i.detection_method ? html` <b>Method:</b> ${i.detection_method}.` : ""}</div></div>
+      ${ev ? html`<div class="ev-grid" style="margin-top:12px">
+        ${ev.original_url ? html`<figure><img alt="Original frame" src="${api.evidenceFileSrc(i.id, "original")}"><figcaption>Original frame at confirmation</figcaption></figure>` : ""}
+        ${ev.annotated_url ? html`<figure><img alt="Annotated frame" src="${api.evidenceFileSrc(i.id, "annotated")}"><figcaption>Annotated frame (boxes, ids, trails)</figcaption></figure>` : ""}
+        ${ev.clip_url ? html`<figure><video controls preload="metadata" src="${api.evidenceFileSrc(i.id, "clip")}"></video><figcaption>Clip around the event (pre/post buffer)</figcaption></figure>`
+          : html`<figure><div class="muted small">Video clip is still being written, or clips are disabled.</div></figure>`}</div>
+        <p class="small muted">Files: <a href="${api.evidenceFileSrc(i.id, "metadata")}" target="_blank" rel="noopener">metadata.json</a> · stored under data/incidents/ on the server</p>` : ""}
+      <div class="grid cols-2" style="margin-top:12px">
+        <div><h3 style="margin-bottom:6px">Why this score</h3>${i.risk_reasons ? html`<ul class="reasons">${i.risk_reasons.map((r) => html`<li>${r}</li>`)}</ul>` : html`<p class="muted small">No stored reasons.</p>`}
+          <p class="muted small">Prototype operational categories (LOW 0–34, MEDIUM 35–64, HIGH 65–84, CRITICAL 85–100), not a validated measure of danger.</p></div>
+        <div><h3 style="margin-bottom:6px">Involved objects (tracker ids)</h3>${objs.length ? html`<table><thead><tr><th>ID</th><th>Class</th><th>Direction</th><th>Seen</th></tr></thead><tbody>
+          ${objs.map((t) => html`<tr><td class="mono">#${String(t.tracker_id).padStart(3, "0")}</td><td>${t.object_class}</td><td>${(t.tracking_metadata && (t.tracking_metadata.direction || t.tracking_metadata.trend)) || "—"}</td>
+            <td class="mono">${t.tracking_metadata && t.tracking_metadata.duration_s !== undefined ? t.tracking_metadata.duration_s + "s" : "—"}</td></tr>`)}</tbody></table>` : html`<p class="muted small">None recorded.</p>`}</div>
+      </div>
+      <div style="margin-top:12px"><h3 style="margin-bottom:6px">Operator verification</h3>
+        ${canOperate ? html`<div class="btn-row"><button class="btn ok sm" data-op="VERIFY">Verify incident</button><button class="btn danger sm" data-op="FALSE_POSITIVE">Mark false positive</button>
+          <button class="btn sm" data-op="RESOLVE">Mark resolved</button><button class="btn sm" data-op="NOTE">Add notes</button></div>` : html`<p class="muted small">Operator role required.</p>`}
+        ${(i.operator_actions || []).length ? html`<ul class="timeline" style="margin-top:10px">${i.operator_actions.map((a) => html`<li><div class="t-head"><b>${label(a.action)}</b><span class="muted small">${a.operator || "—"} · ${fmtTime(a.created_at)}</span></div>${a.operator_notes ? html`<div class="dim small">${a.operator_notes}</div>` : ""}</li>`)}</ul>` : ""}
+      </div></div></section>`;
+}
 
 export async function render(root, { param, refreshSummary }) {
   const id = Number(param);
@@ -41,6 +73,7 @@ export async function render(root, { param, refreshSummary }) {
         </div>
         <div class="card-body" style="border-top:1px solid var(--border)"><h3 style="margin-bottom:6px">Description</h3><p style="margin:0">${i.description || "—"}</p></div>
       </section>
+      ${visionSection(i, canOperate)}
       <div class="grid cols-2">
         <section class="card"><div class="card-head"><h2>Recommended response</h2><div class="spacer"></div><span class="badge outline">Advisory only · not dispatched</span></div>
           <div class="card-body flush" id="recs">${recommendationList(i, canOperate)}</div></section>
@@ -65,8 +98,21 @@ export async function render(root, { param, refreshSummary }) {
 
   root.addEventListener("click", async (e) => {
     const a = e.target.closest("[data-ack]");
+    const op = e.target.closest("[data-op]");
     try {
-      if (a) {
+      if (op) {
+        const action = op.dataset.op;
+        let notes = null;
+        if (action === "NOTE" || action === "FALSE_POSITIVE" || action === "RESOLVE") {
+          const d = await modalForm(action === "NOTE" ? "Add note" : action === "FALSE_POSITIVE" ? "Mark as false positive" : "Mark resolved",
+            html`<div class="field"><label>Notes${action === "NOTE" ? "" : " (optional)"}</label><textarea name="notes" maxlength="1000" ${action === "NOTE" ? "required" : ""}></textarea></div>`, "Save");
+          if (!d) return;
+          notes = d.notes || null;
+        }
+        op.disabled = true;
+        await api.operatorAction(id, action, notes);
+        toast("Recorded", "success");
+      } else if (a) {
         a.disabled = true;
         await api.acknowledge(a.dataset.ack);
         toast("Alert acknowledged", "success");

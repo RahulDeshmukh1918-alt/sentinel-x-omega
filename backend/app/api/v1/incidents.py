@@ -28,6 +28,20 @@ from backend.app.services.response_service import ResponseRecommendationAgent
 router = APIRouter(prefix="/incidents", tags=["incidents"])
 
 
+def evidence_out(incident_id: int, e) -> dict:
+    base = f"/api/v1/incidents/{incident_id}/evidence"
+    return {"id": e.id, "created_at": e.created_at,
+            "original_url": f"{base}/original" if e.original_image_path else None,
+            "annotated_url": f"{base}/annotated" if e.annotated_image_path else None,
+            "clip_url": f"{base}/clip" if e.video_clip_path else None,
+            "metadata_url": f"{base}/metadata" if e.metadata_path else None}
+
+
+def operator_action_out(a) -> dict:
+    return {"id": a.id, "action": a.action, "operator_notes": a.operator_notes, "created_at": a.created_at,
+            "operator": a.user.name if a.user is not None else None}
+
+
 def _detail(db: Session, agent: IncidentManagementAgent, incident_id: int) -> IncidentDetail:
     inc = agent.get(incident_id, with_relations=True)
     history = db.scalars(select(SystemLog).where(SystemLog.entity_type == "incident", SystemLog.entity_id == inc.id)
@@ -38,6 +52,11 @@ def _detail(db: Session, agent: IncidentManagementAgent, incident_id: int) -> In
         alerts=[AlertOut.model_validate(a) for a in inc.alerts],
         response_actions=[ResponseActionOut.model_validate(r) for r in inc.response_actions],
         history=[AuditEntryOut.model_validate(h) for h in history],
+        tracked_objects=[{"id": t.id, "tracker_id": t.tracker_id, "object_class": t.object_class,
+                          "first_seen": t.first_seen, "last_seen": t.last_seen,
+                          "tracking_metadata": t.tracking_metadata} for t in inc.tracked_objects],
+        evidence=[evidence_out(inc.id, e) for e in inc.evidence],
+        operator_actions=[operator_action_out(a) for a in inc.operator_actions],
     )
 
 
@@ -51,11 +70,21 @@ def list_incidents(
     active_only: bool = False,
     date_from: datetime | None = Query(None, description="ISO 8601, inclusive"),
     date_to: datetime | None = Query(None, description="ISO 8601, inclusive"),
+    search: str | None = Query(None, max_length=20, description="incident id, e.g. 42 or INC-00000042"),
+    verification_status: str | None = Query(None, pattern="^(UNVERIFIED|VERIFIED|FALSE_POSITIVE)$"),
+    sort: str = Query("newest", pattern="^(newest|oldest)$"),
     pagination: Pagination = Depends(),
     db: Session = Depends(get_db),
     _: User = Depends(get_current_user),
 ):
-    filters = IncidentFilters(hazard_type, severity, status, camera_id, location_id, active_only, date_from, date_to)
+    wanted_id = None
+    if search and search.strip():
+        digits = search.strip().upper().removeprefix("INC").lstrip("-# ").strip()
+        if not digits.isdigit():
+            raise AppError(422, "VALIDATION_ERROR", "search must be an incident id such as 42 or INC-00000042")
+        wanted_id = int(digits)
+    filters = IncidentFilters(hazard_type, severity, status, camera_id, location_id, active_only, date_from, date_to,
+                              wanted_id, verification_status, sort == "oldest")
     rows, total = IncidentManagementAgent(db).list(filters, pagination.offset, pagination.page_size)
     return Page[IncidentOut].build([IncidentOut.from_incident(r) for r in rows], total, pagination.page, pagination.page_size)
 

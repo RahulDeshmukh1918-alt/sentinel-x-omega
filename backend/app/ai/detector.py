@@ -46,6 +46,8 @@ class Detection:
     bbox: tuple[float, float, float, float]  # x1, y1, x2, y2 (pixels)
     raw_label: str
     is_demo: bool = False
+    # Vision engine only: tracker ids, evidence and region info of this detection (JSON-safe; never confidence-like claims)
+    meta: dict | None = field(default=None, compare=False, hash=False)
 
     def scaled(self, factor: float) -> "Detection":
         x1, y1, x2, y2 = self.bbox
@@ -99,6 +101,11 @@ class BaseDetector(ABC):
     def confirms_collisions(self) -> bool:
         """True when road-accident candidates are confirmed by the team accident classifier."""
         return False
+
+    # A detector with its own thresholds (the vision engine applies per-class confidences itself) opts out of the
+    # pipeline's per-hazard confidence filter; ``frame_state`` is the per-frame tracking overlay (vision only).
+    applies_own_thresholds: bool = False
+    is_vision: bool = False
 
 
 # ----------------------------------------------------------------------
